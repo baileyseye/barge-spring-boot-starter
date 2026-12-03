@@ -1,0 +1,29 @@
+package io.github.baileyseye.migration.core.reader;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Optional extension of {@link RowReader} for range-based parallel loading.
+ *
+ * <p>All methods use inclusive upper bounds and exclusive lower bounds, so adjacent ranges never
+ * overlap: a page selects {@code key > afterKey AND key <= maxKeyInclusive}.
+ */
+public interface RangeRowReader extends RowReader {
+
+  /** Returns the minimum key of a table or {@link Long#MIN_VALUE} when the table is empty. */
+  long minKey(String table, String keyColumn);
+
+  /** Returns the maximum key of a table or {@link Long#MIN_VALUE} when the table is empty. */
+  long maxKey(String table, String keyColumn);
+
+  /** Reads up to {@code limit} rows inside {@code (afterKey, maxKeyInclusive]} ordered by key. */
+  List<Map<String, Object>> readPage(
+    String table,
+    List<String> columns,
+    String keyColumn,
+    long afterKey,
+    long maxKeyInclusive,
+    int limit
+  );
+}

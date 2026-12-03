@@ -1,1 +1,1 @@
-rootProject.name = "eyesyes-oracle-migration-starter"
+rootProject.name = "barge-spring-boot-starter"

@@ -2,10 +2,10 @@
 
 A minimal Spring Boot application that shows the intended integration:
 
-1. Add `io.eyesyes:eyesyes-oracle-migration-starter`.
+1. Add `io.github.baileyseye:barge-spring-boot-starter`.
 2. Add the Oracle (`ojdbc11`) and PostgreSQL drivers explicitly. The starter marks both optional.
-3. Configure `eyesyes.migration.source.*`.
-4. Either enable `eyesyes.migration.run-on-startup.enabled` or inject `MigrationRunner`.
+3. Configure `barge.migration.source.*`.
+4. Either enable `barge.migration.run-on-startup.enabled` or inject `MigrationRunner`.
 
 Run the sample after publishing the starter locally:
 

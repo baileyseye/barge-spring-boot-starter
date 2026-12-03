@@ -1,0 +1,355 @@
+package io.github.baileyseye.migration.core.plan;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import io.github.baileyseye.migration.config.BargeMigrationProperties;
+import io.github.baileyseye.migration.core.exception.MigrationException;
+import io.github.baileyseye.migration.core.metadata.MetadataProvider;
+import io.github.baileyseye.migration.core.model.ColumnMetadata;
+import io.github.baileyseye.migration.core.model.PrimaryKeyMetadata;
+import io.github.baileyseye.migration.core.model.TablePlan;
+import io.github.baileyseye.migration.core.writer.TargetWriter;
+import java.sql.Types;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+class TablePlannerTest {
+
+  private final MetadataProvider metadataProvider = mock(MetadataProvider.class);
+  private final TargetWriter targetWriter = mock(TargetWriter.class);
+  private final BargeMigrationProperties properties = new BargeMigrationProperties();
+  private final TablePlanner planner = new TablePlanner(metadataProvider, targetWriter, properties);
+
+  @Test
+  void mapsTableAndColumnsCaseInsensitively() {
+    givenTables("LEGACY_USERS");
+    givenTargetTables("app_users");
+    givenColumns("LEGACY_USERS", column("ID", Types.NUMERIC), column("LEGACY_NAME", Types.VARCHAR));
+    givenColumns("app_users", column("id", Types.BIGINT), column("name", Types.VARCHAR));
+    givenPrimaryKey("LEGACY_USERS", "ID");
+    properties.getTableMapping().put("legacy_users", "app_users");
+    properties.getColumnMapping().put("legacy_users", Map.of("legacy_name", "name"));
+
+    List<TablePlan> plans = planner.buildPlans(null);
+
+    assertThat(plans).hasSize(1);
+    TablePlan plan = plans.get(0);
+    assertThat(plan.sourceTable()).isEqualTo("LEGACY_USERS");
+    assertThat(plan.targetTable()).isEqualTo("app_users");
+    assertThat(plan.keyset()).isTrue();
+    assertThat(plan.columns()).extracting("targetColumn").containsExactly("id", "name");
+    assertThat(plan.columns()).extracting("sourceColumn").containsExactly("ID", "LEGACY_NAME");
+  }
+
+  @Test
+  void rejectsTwoSourcesMappingToTheSameTarget() {
+    givenTables("A", "B");
+    givenTargetTables("shared");
+    givenColumns("A", column("ID", Types.NUMERIC));
+    givenColumns("B", column("ID", Types.NUMERIC));
+    givenColumns("shared", column("id", Types.BIGINT));
+    properties.getTableMapping().put("A", "shared");
+    properties.getTableMapping().put("B", "shared");
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("both map to target table");
+  }
+
+  @Test
+  void rejectsTableMappingToAMissingTargetTable() {
+    givenTables("LEGACY");
+    givenTargetTables("known");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC));
+    properties.getTableMapping().put("LEGACY", "missing");
+
+    assertThatThrownBy(() -> planner.buildPlans("LEGACY"))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("does not exist");
+  }
+
+  @Test
+  void rejectsColumnMappingToAMissingTargetColumn() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC), column("OLD", Types.VARCHAR));
+    givenColumns("app", column("id", Types.BIGINT));
+    properties.getTableMapping().put("LEGACY", "app");
+    properties.getColumnMapping().put("LEGACY", Map.of("OLD", "missing"));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("Mapped target column");
+  }
+
+  @Test
+  void ignoresSourceColumnsThatDoNotExistInTarget() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC), column("OLD_COLUMN", Types.VARCHAR));
+    givenColumns("app", column("id", Types.BIGINT));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+
+    List<TablePlan> plans = planner.buildPlans(null);
+
+    assertThat(plans).singleElement().satisfies(plan -> {
+      assertThat(plan.columns()).extracting("sourceColumn").containsExactly("ID");
+      assertThat(plan.columns()).extracting("targetColumn").containsExactly("id");
+    });
+  }
+
+  @Test
+  void failsWhenIntegerPrimaryKeyHasNoTargetColumn() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC), column("NAME", Types.VARCHAR));
+    givenColumns("app", column("name", Types.VARCHAR));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("Source primary key column")
+      .hasMessageContaining("column-mapping");
+  }
+
+  @Test
+  void allowsNonIntegerPrimaryKeyWithoutTargetColumn() {
+    givenTables("LOG");
+    givenTargetTables("log");
+    givenColumns("LOG", column("CODE", Types.VARCHAR), column("VALUE", Types.VARCHAR));
+    givenColumns("log", column("value", Types.VARCHAR));
+    givenPrimaryKey("LOG", "CODE");
+
+    List<TablePlan> plans = planner.buildPlans(null);
+
+    assertThat(plans).singleElement().satisfies(plan -> {
+      assertThat(plan.keyset()).isFalse();
+      assertThat(plan.columns()).extracting("sourceColumn").containsExactly("VALUE");
+    });
+  }
+
+  @Test
+  void allowsTargetOnlyColumnsWhenNullableOrDefaulted() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC));
+    givenColumns("app", column("id", Types.BIGINT),
+      column("note", Types.VARCHAR, true, null, false),
+      column("created_at", Types.TIMESTAMP, false, "now()", false));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+
+    assertThat(planner.buildPlans(null)).hasSize(1);
+  }
+
+  @Test
+  void rejectsRequiredTargetOnlyColumn() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC));
+    givenColumns("app", column("id", Types.BIGINT),
+      column("mandatory", Types.VARCHAR, false, null, false));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("required but missing in source");
+  }
+
+  @Test
+  void rejectsTwoSourceColumnsMappingToOneTargetColumn() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC), column("A", Types.VARCHAR),
+      column("B", Types.VARCHAR));
+    givenColumns("app", column("id", Types.BIGINT), column("name", Types.VARCHAR));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+    properties.getColumnMapping().put("LEGACY", Map.of("A", "name", "B", "name"));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("both map to target column")
+      .hasMessageContaining("name");
+  }
+
+  @Test
+  void rejectsColumnMappingForAnUnknownSourceColumn() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC));
+    givenColumns("app", column("id", Types.BIGINT));
+    properties.getTableMapping().put("LEGACY", "app");
+    properties.getColumnMapping().put("LEGACY", Map.of("TYPO_COLUMN", "id"));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("unknown source column");
+  }
+
+  @Test
+  void rejectsNumericKeysThatDoNotFitInALong() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      column("ID", Types.NUMERIC, 38)));
+    when(targetWriter.listColumns("app")).thenReturn(List.of(
+      column("id", Types.BIGINT, 19)));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("64-bit range");
+  }
+
+  @Test
+  void rejectsXmlTypeWithoutAnExplicitReader() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      column("ID", Types.NUMERIC), column("DOC", "XMLTYPE", Types.OTHER)));
+    when(targetWriter.listColumns("app")).thenReturn(List.of(
+      column("id", Types.BIGINT), column("doc", "xml", Types.SQLXML)));
+    properties.getTableMapping().put("LEGACY", "app");
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("XMLTYPE")
+      .hasMessageContaining("XDB");
+  }
+
+  @Test
+  void rejectsTimestampWithLocalTimeZone() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      column("ID", Types.NUMERIC),
+      column("TS", "TIMESTAMP(6) WITH LOCAL TIME ZONE", Types.TIMESTAMP)));
+    when(targetWriter.listColumns("app")).thenReturn(List.of(
+      column("id", Types.BIGINT), column("ts", Types.TIMESTAMP)));
+    properties.getTableMapping().put("LEGACY", "app");
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("LOCAL TIME ZONE");
+  }
+
+  @Test
+  void continuesWhenATableMappingEntryDoesNotMatchAnySourceTable() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC));
+    givenColumns("app", column("id", Types.BIGINT));
+    properties.getTableMapping().put("LEGACY", "app");
+    properties.getTableMapping().put("TYPO_TABLE", "app");
+
+    assertThat(planner.buildPlans(null)).hasSize(1);
+  }
+
+  @Test
+  void excludesTablesByExactNameAndPrefixWildcard() {
+    givenTables("KEEP", "AQ_INTERNAL", "AQ_QUEUE", "OTHER");
+    givenTargetTables("keep", "other");
+    givenColumns("KEEP", column("ID", Types.NUMERIC));
+    givenColumns("OTHER", column("ID", Types.NUMERIC));
+    givenColumns("keep", column("id", Types.BIGINT));
+    givenColumns("other", column("id", Types.BIGINT));
+    properties.setExcludeTables(List.of("AQ_*"));
+
+    List<TablePlan> plans = planner.buildPlans(null);
+
+    assertThat(plans).extracting(TablePlan::targetTable).containsExactlyInAnyOrder("keep", "other");
+  }
+
+  @Test
+  void acceptsCyclicForeignKeysWhenPreLoadSqlIsConfigured() {
+    givenCycle();
+    properties.setPreLoadSql("classpath:sql/pre-load.sql");
+
+    List<TablePlan> plans = planner.buildPlans(null);
+
+    assertThat(plans).extracting(TablePlan::targetTable).containsExactly("b_table", "a_table");
+  }
+
+  @Test
+  void rejectsCyclicForeignKeysWithoutPreLoadSql() {
+    givenCycle();
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("Cyclic foreign keys");
+  }
+
+  @Test
+  void findsSingleTableBySourceOrTargetName() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC));
+    givenColumns("app", column("id", Types.BIGINT));
+    properties.getTableMapping().put("LEGACY", "app");
+
+    assertThat(planner.buildPlans("legacy")).extracting(TablePlan::targetTable)
+      .containsExactly("app");
+    assertThat(planner.buildPlans("APP")).extracting(TablePlan::targetTable)
+      .containsExactly("app");
+  }
+
+  private void givenCycle() {
+    givenTables("A_TABLE", "B_TABLE");
+    givenTargetTables("a_table", "b_table");
+    givenColumns("A_TABLE", column("ID", Types.NUMERIC));
+    givenColumns("B_TABLE", column("ID", Types.NUMERIC));
+    givenColumns("a_table", column("id", Types.BIGINT));
+    givenColumns("b_table", column("id", Types.BIGINT));
+    when(targetWriter.referencedTables("a_table")).thenReturn(List.of("b_table"));
+    when(targetWriter.referencedTables("b_table")).thenReturn(List.of("a_table"));
+  }
+
+  private void givenTables(String... tables) {
+    when(metadataProvider.listTables()).thenReturn(List.of(tables));
+  }
+
+  private void givenTargetTables(String... tables) {
+    when(targetWriter.listTables()).thenReturn(List.of(tables));
+  }
+
+  private void givenColumns(String table, ColumnMetadata... columns) {
+    when(metadataProvider.listColumns(table)).thenReturn(List.of(columns));
+    when(targetWriter.listColumns(table)).thenReturn(List.of(columns));
+  }
+
+  private void givenPrimaryKey(String table, String column) {
+    when(metadataProvider.primaryKey(table)).thenReturn(Optional.of(
+      new PrimaryKeyMetadata("PK_" + table, List.of(column))));
+  }
+
+  private ColumnMetadata column(String name, int jdbcType) {
+    return column(name, jdbcType, false, null, false);
+  }
+
+  private ColumnMetadata column(
+    String name,
+    int jdbcType,
+    boolean nullable,
+    String defaultValue,
+    boolean autoIncrement) {
+    return new ColumnMetadata(name, "TYPE", jdbcType, 10, 0, nullable, defaultValue, autoIncrement);
+  }
+
+  private ColumnMetadata column(String name, String typeName, int jdbcType) {
+    return new ColumnMetadata(name, typeName, jdbcType, 10, 0, false, null, false);
+  }
+
+  private ColumnMetadata column(String name, int jdbcType, int size) {
+    return new ColumnMetadata(name, "TYPE", jdbcType, size, 0, false, null, false);
+  }
+}

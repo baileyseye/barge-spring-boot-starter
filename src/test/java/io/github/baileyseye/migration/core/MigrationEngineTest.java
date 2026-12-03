@@ -1,0 +1,268 @@
+package io.github.baileyseye.migration.core;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import io.github.baileyseye.migration.config.BargeMigrationProperties;
+import io.github.baileyseye.migration.core.exception.MigrationConfigurationException;
+import io.github.baileyseye.migration.core.exception.MigrationConflictException;
+import io.github.baileyseye.migration.core.exception.MigrationException;
+import io.github.baileyseye.migration.core.exception.MigrationValidationException;
+import io.github.baileyseye.migration.core.guard.OracleSourceGuard;
+import io.github.baileyseye.migration.core.load.RangeTableLoader;
+import io.github.baileyseye.migration.core.model.ColumnPlan;
+import io.github.baileyseye.migration.core.model.TablePlan;
+import io.github.baileyseye.migration.core.plan.TablePlanner;
+import io.github.baileyseye.migration.core.reader.RowChunk;
+import io.github.baileyseye.migration.core.reader.RowReader;
+import io.github.baileyseye.migration.core.retry.ChunkRetryExecutor;
+import io.github.baileyseye.migration.core.script.SqlScriptRunner;
+import io.github.baileyseye.migration.core.validate.MigrationValidator;
+import io.github.baileyseye.migration.core.writer.TargetWriter;
+import io.github.baileyseye.migration.job.MigrationAuditRepository;
+import io.github.baileyseye.migration.job.MigrationJobState;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.transaction.support.TransactionTemplate;
+
+class MigrationEngineTest {
+
+  private final BargeMigrationProperties properties = new BargeMigrationProperties();
+  private final TablePlanner planner = mock(TablePlanner.class);
+  private final RowReader rowReader = mock(RowReader.class);
+  private final TargetWriter targetWriter = mock(TargetWriter.class);
+  private final MigrationValidator validator = mock(MigrationValidator.class);
+  private final MigrationAuditRepository auditRepository = mock(MigrationAuditRepository.class);
+  private final OracleSourceGuard sourceGuard = mock(OracleSourceGuard.class);
+  private final SqlScriptRunner sqlScriptRunner = mock(SqlScriptRunner.class);
+  private final RangeTableLoader rangeTableLoader = mock(RangeTableLoader.class);
+  private final TransactionTemplate transactionTemplate = mock(TransactionTemplate.class);
+  private final MigrationJobState state = mock(MigrationJobState.class);
+  private final TargetWriter.AdvisoryLock advisoryLock = mock(TargetWriter.AdvisoryLock.class);
+
+  private final TablePlan plan = new TablePlan(
+    "src", "app_users", List.of(new ColumnPlan("ID", "id", "BIGINT")), null, null);
+
+  private MigrationEngine engine;
+
+  @BeforeEach
+  void setUp() {
+    engine = new MigrationEngine(properties, planner, rowReader, targetWriter, validator,
+      auditRepository, new ChunkRetryExecutor(properties), transactionTemplate, sourceGuard,
+      sqlScriptRunner, rangeTableLoader);
+
+    when(planner.buildPlans(any())).thenReturn(List.of(plan));
+    when(sourceGuard.capture()).thenReturn(new OracleSourceGuard.Snapshot(0, null));
+    when(targetWriter.tryLock(anyLong())).thenReturn(advisoryLock);
+    when(targetWriter.isEmpty(anyString())).thenReturn(true);
+    when(validator.validate(anyList())).thenReturn(List.of());
+    when(state.getTablesTotal()).thenReturn(1);
+    when(state.getTablesCompleted()).thenReturn(0);
+  }
+
+  @Test
+  void runsPhasesInDowntimeOrder() {
+    properties.setVacuumAfterLoad(true);
+    properties.setTruncateBeforeLoad(true);
+    properties.setPreLoadSql("classpath:pre.sql");
+    properties.setPostLoadSql("classpath:post.sql");
+
+    engine.migrate("job-1", null, state);
+
+    InOrder order = inOrder(state);
+    order.verify(state).phase("PLANNING");
+    order.verify(state).phase("PREPARE_TARGET");
+    order.verify(state).phase("PRE_LOAD_SQL");
+    order.verify(state).phase("TRUNCATE_TARGET");
+    order.verify(state).phase("LOADING");
+    order.verify(state).phase("POST_LOAD_SQL");
+    order.verify(state).phase("VALIDATING");
+    order.verify(state).phase("VACUUM");
+
+    verify(sqlScriptRunner).runPreLoad("classpath:pre.sql");
+    verify(sqlScriptRunner).runPostLoad("classpath:post.sql");
+    verify(targetWriter).vacuum("app_users");
+  }
+
+  @Test
+  void doesNotRunPreLoadWhenTargetStateIsInvalid() {
+    when(targetWriter.isEmpty("app_users")).thenReturn(false);
+    properties.setPreLoadSql("classpath:pre.sql");
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(MigrationConflictException.class)
+      .hasMessageContaining("not empty");
+
+    verify(sqlScriptRunner, never()).runPreLoad(any());
+  }
+
+  @Test
+  void runsPreLoadBeforeTruncateAndTruncateBeforeLoading() {
+    properties.setTruncateBeforeLoad(true);
+    properties.setPreLoadSql("classpath:pre.sql");
+
+    engine.migrate("job-1", null, state);
+
+    InOrder order = inOrder(sqlScriptRunner, targetWriter, rowReader);
+    order.verify(sqlScriptRunner).runPreLoad("classpath:pre.sql");
+    order.verify(targetWriter).truncate(List.of("app_users"));
+    order.verify(rowReader).forEachChunk(
+      anyString(), anyList(), isNull(), isNull(), anyInt(), any());
+  }
+
+  @Test
+  void reportsValidatedFlagFromConfigurationWhenThereAreNoPlans() {
+    when(planner.buildPlans(any())).thenReturn(List.of());
+    properties.setValidateAfterLoad(false);
+
+    assertThat(engine.migrate("job-1", null, state).validated()).isFalse();
+  }
+
+  @Test
+  void runsVacuumEvenWhenValidationIsDisabled() {
+    properties.setValidateAfterLoad(false);
+    properties.setVacuumAfterLoad(true);
+
+    engine.migrate("job-1", null, state);
+
+    verify(validator, never()).validate(anyList());
+    verify(targetWriter).vacuum("app_users");
+  }
+
+  @Test
+  void failsWithAConfigurationErrorWhenVacuumIsUnsupported() {
+    properties.setVacuumAfterLoad(true);
+    doThrow(new UnsupportedOperationException("unsupported")).when(targetWriter).vacuum("app_users");
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(MigrationConfigurationException.class)
+      .hasMessageContaining("vacuum-after-load=true is not supported");
+  }
+
+  @Test
+  void doesNotRunPostLoadWhenLoadingFails() {
+    doThrow(new RuntimeException("boom")).when(rowReader).forEachChunk(
+      anyString(), anyList(), any(), any(), anyInt(), any());
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(RuntimeException.class)
+      .hasMessageContaining("boom");
+
+    verify(sqlScriptRunner, never()).runPostLoad(any());
+  }
+
+  @Test
+  void runsFailureSqlWhenLoadFailsAfterPreLoad() {
+    properties.setPreLoadSql("classpath:pre.sql");
+    properties.setFailureSql("classpath:failure.sql");
+    doThrow(new RuntimeException("boom")).when(rowReader).forEachChunk(
+      anyString(), anyList(), any(), any(), anyInt(), any());
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(RuntimeException.class)
+      .hasMessageContaining("boom");
+
+    verify(sqlScriptRunner).runFailure("classpath:failure.sql");
+  }
+
+  @Test
+  void skipsFailureSqlWhenRangeWorkersDidNotStop() {
+    properties.setPreLoadSql("classpath:pre.sql");
+    properties.setFailureSql("classpath:failure.sql");
+    when(rangeTableLoader.isShutdownTimedOut()).thenReturn(true);
+    doThrow(new RuntimeException("boom")).when(rowReader).forEachChunk(
+      anyString(), anyList(), any(), any(), anyInt(), any());
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(RuntimeException.class)
+      .hasMessageContaining("boom");
+
+    verify(sqlScriptRunner, never()).runFailure(any());
+  }
+
+  @Test
+  void doesNotRunFailureSqlWhenTargetStateFailsBeforePreLoad() {
+    when(targetWriter.isEmpty("app_users")).thenReturn(false);
+    properties.setPreLoadSql("classpath:pre.sql");
+    properties.setFailureSql("classpath:failure.sql");
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(MigrationConflictException.class);
+
+    verify(sqlScriptRunner, never()).runFailure(any());
+  }
+
+  @Test
+  void doesNotRunFailureSqlWhenPostLoadCompleted() {
+    properties.setPreLoadSql("classpath:pre.sql");
+    properties.setPostLoadSql("classpath:post.sql");
+    properties.setFailureSql("classpath:failure.sql");
+    when(validator.validate(anyList()))
+      .thenThrow(new MigrationValidationException("bad", List.of()));
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(MigrationValidationException.class);
+
+    verify(sqlScriptRunner).runPostLoad("classpath:post.sql");
+    verify(sqlScriptRunner, never()).runFailure(any());
+  }
+
+  @Test
+  void preservesTheOriginalErrorWhenFailureSqlAlsoFails() {
+    properties.setPreLoadSql("classpath:pre.sql");
+    properties.setFailureSql("classpath:failure.sql");
+    doThrow(new RuntimeException("boom")).when(rowReader).forEachChunk(
+      anyString(), anyList(), any(), any(), anyInt(), any());
+    doThrow(new RuntimeException("compensation"))
+      .when(sqlScriptRunner).runFailure("classpath:failure.sql");
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(RuntimeException.class)
+      .hasMessageContaining("boom")
+      .satisfies(failure -> assertThat(failure.getSuppressed()).hasSize(1));
+  }
+
+  @Test
+  void keepsTheAdvisoryLockWhenRangeWorkersDidNotStop() {
+    when(rangeTableLoader.isShutdownTimedOut()).thenReturn(true);
+
+    engine.migrate("job-1", null, state);
+
+    verify(rangeTableLoader).resetShutdownTimeout();
+    verify(advisoryLock, never()).close();
+  }
+
+  @Test
+  void failsWhenTheWriterReportsFewerRowsThanTheChunk() {
+    doAnswer(invocation -> {
+      @SuppressWarnings("unchecked")
+      Consumer<RowChunk> consumer = invocation.getArgument(5);
+      consumer.accept(new RowChunk(List.of(Map.of("ID", 1), Map.of("ID", 2)), 2L));
+
+      return null;
+    }).when(rowReader).forEachChunk(anyString(), anyList(), isNull(), isNull(), anyInt(),
+      any());
+    when(transactionTemplate.execute(any())).thenReturn(0L);
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("wrote 0 rows instead of 2");
+  }
+}

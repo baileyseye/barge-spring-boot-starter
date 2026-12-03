@@ -1,2 +1,3 @@
-io.eyesyes.migration.config.EyesYesOracleMigrationAutoConfiguration
-io.eyesyes.migration.config.EyesYesMigrationWebAutoConfiguration
+io.github.baileyseye.migration.config.BargeMigrationAutoConfiguration
+io.github.baileyseye.migration.config.BargeMigrationMetricsAutoConfiguration
+io.github.baileyseye.migration.config.BargeMigrationHealthAutoConfiguration

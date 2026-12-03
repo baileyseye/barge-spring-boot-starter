@@ -1,10 +1,14 @@
-# EyesYes Oracle Migration Starter
+# Barge Spring Boot Starter
+
+[![CI](https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml/badge.svg)](https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml)
+
+Requires Java 17+ and Spring Boot 3.5.x.
 
 A single-jar Spring Boot starter that migrates data from Oracle to PostgreSQL with almost no
 application code:
 
 ```yaml
-eyesyes:
+barge:
   migration:
     source:
       url: jdbc:oracle:thin:@//oracle-host:1521/FREEPDB1
@@ -13,28 +17,61 @@ eyesyes:
 ```
 
 That is the whole mandatory configuration. The starter discovers Oracle tables, matches them to
-PostgreSQL tables by name, streams rows in chunks, writes them with `COPY`, validates row counts and
-records every job in the `eyesyes_migration_job` audit table.
+PostgreSQL tables by name, streams rows in chunks, writes them with `COPY`, validates aggregate
+statistics and records every job in the `migration_job` audit table.
 
 ```
-io.eyesyes:eyesyes-oracle-migration-starter:0.1.0-SNAPSHOT
+io.github.baileyseye:barge-spring-boot-starter:0.1.0-SNAPSHOT
 ```
 
 ## Features
 
 - Oracle metadata discovery (tables, columns, primary keys).
-- Oracle → PostgreSQL type mapping, including `NUMBER`, `VARCHAR2`, `CLOB`, `BLOB`, `DATE`,
-  `TIMESTAMP WITH TIME ZONE`, `XMLTYPE`, `ROWID`.
+- Oracle → PostgreSQL type mapping for `NUMBER`, `FLOAT`, `BINARY_FLOAT`/`BINARY_DOUBLE`,
+  `VARCHAR2`/`NVARCHAR2`, `CHAR`/`NCHAR`, `CLOB`/`NCLOB`, `BLOB`/`RAW`, `DATE`, `TIMESTAMP`,
+  `TIMESTAMP WITH TIME ZONE`, `INTERVAL` and `ROWID`.
 - Chunked, keyset-paginated reads from Oracle (forward-only cursor).
 - Fast PostgreSQL writes through `COPY`; automatic JDBC batch fallback when the PostgreSQL driver is
   absent.
-- `initial-load` (insert-only) and `mirror` (insert-or-update by primary key) modes.
-- Table order derived from PostgreSQL foreign keys.
+- CLOB/BLOB values are streamed into `COPY` in single-stream mode; parallel range mode materializes
+  one page at a time so LOB locators stay valid after the source connection is released.
+- Initial-load only: rows are inserted with `COPY`, and the number of copied rows is verified.
+- Table order derived from PostgreSQL foreign keys; cyclic keys are accepted when a pre-load SQL
+  script drops the constraints.
 - Resume an interrupted initial load from `MAX(primary key)`.
-- Row-count validation after load.
+- Optional parallel key-range loading with per-range resume.
+- Optional source-to-target table and column mapping.
+- Optional pre-load and post-load SQL scripts executed against the target.
+- Optional `VACUUM (ANALYZE)` after the validation phase.
+- Aggregate validation after load: row/non-null/distinct counts, numeric sums, MIN/MAX, text/binary
+  length and boolean true-counts.
+- Full-table SHA-256 multiset checksum comparison between source and target.
+- Identity/sequence position validation against `MAX(column)`.
+- Oracle source idle check and SCN capture around the load, with a soft SCN fallback.
 - Durable job audit, progress and cancellation.
-- Optional REST endpoints.
+- No built-in REST layer; `MigrationRunner` is the public control API.
 - Every internal bean can be replaced with a user `@Bean`.
+
+## Type support
+
+The built-in reader supports the Oracle types listed above. Values are compared as follows:
+
+- `CHAR`/`NCHAR` trailing padding is ignored on both sides, because Oracle pads and PostgreSQL
+  stores `char(n)` without trailing blanks.
+- `RAW` and `BLOB` are compared as bytes; `CLOB` is compared as UTF-8 text.
+- `TIMESTAMP WITH TIME ZONE` is compared as an instant, independent of the JDBC session time zone.
+- `INTERVAL DAY TO SECOND` and `INTERVAL YEAR TO MONTH` are compared by normalized duration/period.
+
+The following Oracle types are rejected during planning rather than failing in the middle of a
+load:
+
+- `XMLTYPE` — the Oracle JDBC driver needs Oracle XDB (`oracle.xdb.XMLType`), which this starter
+  does not bundle. Exclude the column or provide a custom `TablePlanner`/`RowReader`; adding XDB
+  alone is not enough for the built-in planner.
+- `TIMESTAMP WITH LOCAL TIME ZONE` — the built-in mapping cannot preserve both the session-local
+  value and a stable instant. Use `TIMESTAMP WITH TIME ZONE` or a custom reader.
+- Oracle `ARRAY` and object (`STRUCT`) columns — map them to PostgreSQL scalars with a custom
+  reader/writer if needed.
 
 ## Quick start
 
@@ -43,15 +80,15 @@ io.eyesyes:eyesyes-oracle-migration-starter:0.1.0-SNAPSHOT
 Gradle:
 
 ```kotlin
-implementation("io.eyesyes:eyesyes-oracle-migration-starter:0.1.0-SNAPSHOT")
+implementation("io.github.baileyseye:barge-spring-boot-starter:0.1.0-SNAPSHOT")
 ```
 
 Maven:
 
 ```xml
 <dependency>
-  <groupId>io.eyesyes</groupId>
-  <artifactId>eyesyes-oracle-migration-starter</artifactId>
+  <groupId>io.github.baileyseye</groupId>
+  <artifactId>barge-spring-boot-starter</artifactId>
   <version>0.1.0-SNAPSHOT</version>
 </dependency>
 ```
@@ -88,7 +125,7 @@ spring:
     username: postgres
     password: postgres
 
-eyesyes:
+barge:
   migration:
     source:
       url: jdbc:oracle:thin:@//localhost:1521/FREEPDB1
@@ -99,7 +136,7 @@ eyesyes:
 ### 4. Run
 
 ```yaml
-eyesyes:
+barge:
   migration:
     run-on-startup:
       enabled: true
@@ -145,7 +182,7 @@ public class MigrationLauncher {
 ### 2. On application startup
 
 ```yaml
-eyesyes:
+barge:
   migration:
     run-on-startup:
       enabled: true
@@ -155,44 +192,66 @@ eyesyes:
 Migration runs asynchronously after `ApplicationReadyEvent`, so application startup is not blocked.
 A PostgreSQL session-level advisory lock guarantees that only one instance migrates at a time.
 
-### 3. REST API (optional)
+### 3. Custom REST in the host application
 
-```yaml
-eyesyes:
-  migration:
-    web:
-      enabled: true
-      base-path: /eyesyes/migration
+The starter deliberately ships no web layer. If an application needs HTTP control, it can build a
+thin controller over `MigrationRunner` and protect it with its own security configuration:
+
+```java
+@RestController
+@RequestMapping("/admin/migration")
+class MigrationAdminController {
+
+  private final MigrationRunner runner;
+
+  MigrationAdminController(MigrationRunner runner) {
+    this.runner = runner;
+  }
+
+  @PostMapping("/run")
+  JobSnapshot run(@RequestParam(required = false) String table) {
+    String jobId = table == null ? runner.runAsync() : runner.runAsync(table);
+    return runner.getJob(jobId);
+  }
+
+  @GetMapping("/status/{jobId}")
+  JobSnapshot status(@PathVariable String jobId) {
+    return runner.getJob(jobId);
+  }
+}
 ```
 
-| Method | Path | Purpose |
-|---|---|---|
-| `POST` | `/eyesyes/migration/run` | Start async migration (`?table=NAME` optional) |
-| `GET` | `/eyesyes/migration/status/{jobId}` | Job progress |
-| `GET` | `/eyesyes/migration/tables` | Source tables |
-| `GET` | `/eyesyes/migration/jobs?limit=20` | Recent jobs |
-| `POST` | `/eyesyes/migration/jobs/{jobId}/cancel` | Cancel a running job |
-
-The REST layer is a thin facade; all logic lives in the core.
+Authentication, authorization, rate limiting and network exposure are entirely the host
+application's responsibility.
 
 ## Configuration reference
 
-All properties are under `eyesyes.migration`.
+All properties are under `barge.migration`.
 
 | Property | Default | Description |
 |---|---|---|
 | `enabled` | `true` | Master switch for the whole starter |
-| `mode` | `initial-load` | `initial-load` (insert) or `mirror` (upsert by PK) |
 | `chunk-size` | `5000` | Rows per read/write chunk |
 | `parallelism` | `1` | Worker threads for async jobs |
+| `shutdown-timeout-seconds` | `30` | How long shutdown and range-worker cleanup after a failure wait |
+| `range-load-timeout-seconds` | `0` | Maximum wait for all ranges of one table; `0` means no limit |
 | `fetch-size` | `1000` | Oracle JDBC fetch size |
 | `include-tables` | empty | Allow-list of source tables; empty means all |
-| `exclude-tables` | empty | Tables to skip |
+| `exclude-tables` | empty | Tables to skip; supports a trailing `*` prefix pattern |
+| `table-mapping.<SOURCE>` | — | Load a source table into a differently named target table |
+| `column-mapping.<SOURCE>.<SOURCE_COL>` | — | Map a source column to a target column |
+| `pre-load-sql` | — | Target SQL script executed before the load |
+| `post-load-sql` | — | Target SQL script executed after the load and source guard |
+| `failure-sql` | — | Best-effort compensation script when the job fails after pre-load SQL |
 | `truncate-before-load` | `false` | Truncate target tables before an initial load |
 | `resume-enabled` | `false` | Continue from `MAX(primary key)` |
-| `validate-after-load` | `true` | Compare source and target row counts |
-| `fail-on-validation-mismatch` | `true` | Fail the job when counts differ |
+| `range-parallelism` | `1` | Parallel key ranges per table; `1` keeps a single stream |
+| `validate-after-load` | `true` | Compare source and target aggregates |
+| `validate-checksums` | `true` | Compare full-table SHA-256 multiset checksums |
+| `validate-sequences` | `true` | Verify identity/sequence `last_value >= MAX(column)` |
+| `fail-on-validation-mismatch` | `true` | Fail the job when validation differs |
 | `analyze-after-load` | `true` | Run `ANALYZE` on every loaded table |
+| `vacuum-after-load` | `false` | Run `VACUUM (ANALYZE)` after the validation phase |
 | `source.url` | — | **Required.** Oracle JDBC URL |
 | `source.username` | — | **Required.** Oracle user |
 | `source.password` | — | **Required.** Oracle password |
@@ -201,6 +260,11 @@ All properties are under `eyesyes.migration`.
 | `source.max-pool-size` | `5` | Source pool size (Hikari, when available) |
 | `source.min-idle` | `1` | Source pool minimum idle |
 | `source.connection-timeout` | `30000` | Source pool timeout, ms |
+| `source-guard.enabled` | `true` | Check the Oracle source around the load |
+| `source-guard.require-idle` | `true` | Fail when the source schema has active user sessions |
+| `source-guard.capture-scn` | `true` | Capture and log the Oracle SCN |
+| `source-guard.require-scn` | `false` | Fail when the SCN cannot be read; `false` logs a warning and continues |
+| `source-guard.fail-on-scn-change` | `false` | Fail when the SCN changed during the load |
 | `target.datasource-bean-name` | — | Reuse a specific `DataSource` bean |
 | `target.url` | — | Create a dedicated target DataSource |
 | `target.username` / `password` | — | Used with `target.url` |
@@ -209,36 +273,204 @@ All properties are under `eyesyes.migration`.
 | `target.max-pool-size` | `5` | Target pool size |
 | `target.min-idle` | `1` | Target pool minimum idle |
 | `target.connection-timeout` | `30000` | Target pool timeout, ms |
-| `retry.max-attempts` | `3` | Attempts per chunk |
+| `retry.max-attempts` | `3` | Attempts per chunk; only transient SQLState 08/40/53 and transient data-access errors are retried |
 | `retry.initial-backoff` | `500ms` | Initial retry pause |
 | `retry.max-backoff` | `5s` | Maximum retry pause |
 | `run-on-startup.enabled` | `false` | Start a job on `ApplicationReadyEvent` |
 | `run-on-startup.table` | — | Restrict startup job to one table |
+| `run-on-startup.exit-after-completion` | `false` | Run synchronously, close the context and `System.exit(0/1)` |
 | `bootstrap.enabled` | `true` | Create the audit table on startup |
-| `web.enabled` | `false` | Expose REST endpoints |
-| `web.base-path` | `/eyesyes/migration` | REST base path |
 | `lock.enabled` | `true` | PostgreSQL advisory migration lock |
 | `lock.key` | `7346287123456789` | Advisory lock key, identical on all instances |
 
 If `source.url` is empty the application fails with a clear configuration error instead of silently
 doing nothing.
 
-## Migration modes
+### Source guard
 
-### `initial-load`
+The default `initial-load` assumes the source is stopped. Before the load the starter counts active
+user sessions in the Oracle source schema and fails if any exist. After the load it checks again and
+captures the source SCN. This requires:
+
+```sql
+GRANT SELECT ON SYS.V_$SESSION TO <oracle_user>;
+GRANT SELECT ON SYS.V_$DATABASE TO <oracle_user>;
+-- or, where available:
+GRANT SELECT_CATALOG_ROLE TO <oracle_user>;
+```
+
+SCN changes are logged but do not fail the job by default, because unrelated database activity also
+moves the SCN. Set `source-guard.fail-on-scn-change=true` to make a change fatal, or disable the
+guard with `source-guard.enabled=false` when the grants cannot be provided.
+
+When capturing the SCN, the guard first calls `DBMS_FLASHBACK.GET_SYSTEM_CHANGE_NUMBER`, then falls
+back to `SELECT CURRENT_SCN FROM V$DATABASE`. If both fail and `source-guard.require-scn=false` (the
+default), it logs a warning and continues without an SCN; `require-scn=true` keeps the strict
+behaviour and aborts the job. The active-session check is never weakened by this fallback.
+
+## Pre/post-load SQL
+
+For a downtime migration the target schema often needs preparation before the load and restoration
+afterwards. Configure either or both scripts:
+
+```yaml
+barge:
+  migration:
+    pre-load-sql: classpath:sql/drop-constraints.sql
+    post-load-sql: file:/opt/migration/recreate-indexes.sql
+```
+
+`classpath:` and `file:` resources are supported. Each script is read as UTF-8, a leading BOM is
+removed, and the whole script runs in one target transaction. Use pre-load SQL to drop indexes and
+foreign keys, and post-load SQL to recreate them. Because the script is transactional, do not put
+`CREATE INDEX CONCURRENTLY` or `VACUUM` in it; use an ordinary `CREATE INDEX` for a downtime load and
+`vacuum-after-load` for vacuuming.
+
+The post-load script runs only after the tables have loaded and the source guard has passed. A failed
+or cancelled load never triggers it automatically.
+
+Because pre-load SQL commits before the first COPY, a later failure can leave the target without the
+constraints or indexes it dropped. Configure `failure-sql` for best-effort compensation:
+
+```yaml
+barge:
+  migration:
+    pre-load-sql: classpath:sql/drop-constraints.sql
+    post-load-sql: classpath:sql/recreate-indexes.sql
+    failure-sql: classpath:sql/recreate-indexes.sql
+```
+
+`failure-sql` runs only when pre-load SQL succeeded, post-load SQL did not complete, and the job then
+failed. Keep it idempotent (`DROP INDEX IF EXISTS`, `CREATE INDEX IF NOT EXISTS`); a compensation
+failure is logged and attached as a suppressed exception to the original migration error, which is
+still rethrown. This remains best-effort: a process crash between pre-load SQL and compensation needs
+the operator runbook.
+
+The target state is validated before the pre-load script runs. If a table is not empty and neither
+truncation nor resume is enabled, the job fails before any constraint is dropped. Truncation, when
+enabled, happens after the pre-load script.
+
+The phase order is: advisory lock, source capture, planning, target state validation, pre-load SQL,
+target truncation (only when enabled), loading, source verification, post-load SQL, validation,
+vacuum.
+
+`VACUUM` must run outside a transaction. The engine calls it that way; if a host application invokes
+`MigrationRunner` inside its own `@Transactional` boundary, the PostgreSQL writer fails with a clear
+configuration error instead of a confusing server-side `VACUUM cannot run inside a transaction`
+message.
+
+## Table and column mapping
+
+Source and target names often differ. Both mappings are case-insensitive:
+
+```yaml
+barge:
+  migration:
+    table-mapping:
+      LEGACY_USERS: app_users
+    column-mapping:
+      LEGACY_USERS:
+        USER_ID: id
+        FULL_NAME: name
+```
+
+- Tables absent from `table-mapping` are loaded into a target table with the same lower-case name.
+- `include-tables` and `exclude-tables` always match the **source** name.
+- A target column absent from source is allowed only when it is nullable, has a default, or is an
+  identity column.
+- A source column absent from target is ignored. The exception is an integer source primary key:
+  it needs a target column, directly or through `column-mapping`, otherwise the job fails so that
+  keyset pagination and target references are not silently broken.
+- The job also fails when a mapping points to a missing target table or column, when a column
+  mapping references a source column that does not exist, when two source columns map to one target
+  column, or when two source tables map to the same target table.
+- A `table-mapping` or `column-mapping` key for a source table that does not exist logs a warning;
+  keys for excluded tables are not applied.
+
+## Parallel range loading
+
+`range-parallelism` splits the numeric primary-key space of one table into independent ranges and
+loads them concurrently:
+
+```yaml
+barge:
+  migration:
+    range-parallelism: 4
+    chunk-size: 5000
+```
+
+Each range resumes from its own `MAX(key)` inside the target when `resume-enabled=true`, so a failed
+parallel load can simply be restarted. Tables without a single numeric primary key are always loaded
+as a single stream. The feature needs a reader that implements `RangeRowReader` and a writer that
+supports range resume; the built-in Oracle reader and PostgreSQL writer do. Custom beans without that
+support are detected and loaded with one stream, with a warning.
+
+With a dedicated `target.url`, `range-parallelism` must fit into `source.max-pool-size` (one source
+connection per range), while `range-parallelism + 1` must fit into `target.max-pool-size` (the extra
+connection is held by the advisory lock); configuration validation fails otherwise. When the target
+DataSource is shared, these pool checks are skipped; a parallel load logs a warning about sizing
+instead. Progress and audit updates are throttled to about one write per second, so reported progress
+and ETA are approximate.
+
+Normal range loading is **not** bounded by `shutdown-timeout-seconds`: a slow but progressing table is
+allowed to finish. Set `range-load-timeout-seconds` to a positive value if you want a hard upper bound
+on all ranges of one table; the default `0` means no limit. `shutdown-timeout-seconds` only bounds the
+cleanup wait after a failure or cancellation.
+
+On failure or cancellation the loader interrupts the range workers and waits up to
+`shutdown-timeout-seconds` for them to stop. If a worker still does not terminate, the job fails with
+an explicit error, skips `failure-sql` compensation, and deliberately keeps the PostgreSQL advisory
+lock until the JVM exits, so a second migration cannot start while the old worker may still be
+writing. Restart the process after that error.
+
+## Sequence validation
+
+After the load the starter verifies that every identity/sequence column reported by the target
+writer is at or above `MAX(column)`. A table is skipped when it has no sequence-backed columns or
+when the configured writer does not expose sequence values. Set `validate-sequences=false` to
+disable the check; checksum validation is independent and can stay enabled.
+
+## Migration behavior
 
 - Target tables must be empty unless `truncate-before-load` or `resume-enabled` is set.
-- Rows are inserted; `COPY` is used when PostgreSQL JDBC is present.
-- Identity/sequence values are moved past `MAX(id)` after the load.
+- Rows are inserted; `COPY` is used when PostgreSQL JDBC is present, and the number of copied rows is
+  compared with the chunk size.
+- Identity/sequence values are moved past `MAX(id)` after the load and verified by default.
 - `resume-enabled=true` continues from `MAX(primary key)`; tables without a single numeric primary
   key must be empty.
+- `post-load-sql` is not executed when the load fails. `vacuum-after-load` runs after the validation
+  phase and also runs when `validate-after-load=false`; a validation mismatch that is configured as
+  fatal stops the job before vacuum.
 
-### `mirror`
+## One-shot jobs
 
-- Rows are upserted with `INSERT ... ON CONFLICT (primary key) DO UPDATE`.
-- Requires a primary key in the target.
-- Existing rows are updated, new rows are inserted, missing rows are not deleted.
-- Suitable for a repeated sync of a stable schema.
+For a Kubernetes Job, Jenkins agent or CI runner, enable both flags:
+
+```yaml
+barge:
+  migration:
+    run-on-startup:
+      enabled: true
+      exit-after-completion: true
+```
+
+The listener then runs the migration synchronously, closes the Spring context and exits the JVM with
+code `0` on success or `1` on failure. Without `exit-after-completion` the job runs asynchronously and
+the process stays alive, as expected for a long-running application.
+
+Shutdown waits up to `shutdown-timeout-seconds` for an async job to finish before interrupting it.
+
+## Metrics and health
+
+Both integrations are optional and activate only when the corresponding classes and beans exist:
+
+- Micrometer: point a `MeterRegistry` bean at the application; the starter publishes
+  `barge.migration.jobs{status=...}`, `barge.migration.rows.loaded` and
+  `barge.migration.duration`.
+- Actuator: with `spring-boot-actuator` on the classpath, an `bargeMigrationHealthIndicator` checks
+  Oracle and PostgreSQL with `SELECT 1`.
+
+The starter does not pull either dependency transitively.
 
 ## Overriding beans
 
@@ -267,22 +499,23 @@ class MigrationOverrides {
   @Bean
   MetadataProvider metadataProvider(DataSource oracleSourceDataSource,
                                     JdbcTemplate oracleSourceJdbcTemplate,
-                                    EyesYesMigrationProperties properties) {
+                                    BargeMigrationProperties properties) {
     return new MyCatalogMetadataProvider(oracleSourceDataSource, oracleSourceJdbcTemplate, properties);
   }
 }
 ```
 
 Replaceable types: `OracleToPostgresTypeMapper`, `MetadataProvider`, `RowReader`, `TargetWriter`,
-`TablePlanner`, `MigrationValidator`, `ChunkRetryExecutor`, `MigrationAuditRepository`,
-`MigrationEngine`, `MigrationRunner`, and `TaskExecutor` named `migrationJobExecutor`.
+`TablePlanner`, `MigrationValidator`, `OracleSourceGuard`, `ChunkRetryExecutor`,
+`MigrationAuditRepository`, `MigrationEngine`, `MigrationRunner`, and `TaskExecutor` named
+`migrationJobExecutor`.
 
 ## Audit table
 
 Created idempotently in the target schema:
 
 ```sql
-CREATE TABLE IF NOT EXISTS eyesyes_migration_job (
+CREATE TABLE IF NOT EXISTS migration_job (
   job_id VARCHAR(64) PRIMARY KEY,
   mode VARCHAR(32) NOT NULL,
   status VARCHAR(32) NOT NULL,
@@ -297,6 +530,11 @@ CREATE TABLE IF NOT EXISTS eyesyes_migration_job (
   updated_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
 ```
+
+The schema version is stored in `migration_job_schema`. Startup applies idempotent
+`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` upgrades, so an audit table created by an older version
+remains usable. A version newer than the starter supports fails with a clear error instead of writing
+into an unknown schema.
 
 ## Schema expectations
 
@@ -314,6 +552,30 @@ as `<optional>true</optional>` in the published POM; each consumer must obtain a
 The PostgreSQL driver is optional for the same "bring your own driver" reason, although its license
 is permissive.
 
+## Testing
+
+The Testcontainers suite is part of the starter repository and runs in the maintainer CI. It is **not**
+published inside the starter jar, so applications that add the dependency do not download or run
+those tests. Consumers verify their own schema and data with their own tests or a one-shot Job.
+
+From this repository (Docker required):
+
+```bash
+./gradlew test             # unit and auto-configuration tests
+./gradlew integrationTest  # Oracle XE + PostgreSQL Testcontainers
+```
+
+The integration suite exercises real Oracle/PostgreSQL behavior: the type matrix including
+`CHAR`, `RAW`, `CLOB`/`BLOB`, `TIMESTAMP WITH TIME ZONE` and intervals, parallel range loading with
+LOBs, chunking, COPY, aggregate validation, full checksums, resume, identity restart and
+audit-schema upgrades.
+
+## Versioning and compatibility
+
+The project follows Semantic Versioning. Public API changes are documented in
+[CHANGELOG.md](CHANGELOG.md); pre-1.0 releases may still contain breaking changes, but each one is
+called out explicitly. The jar declares `Automatic-Module-Name: io.github.baileyseye.migration`.
+
 ## Build and publish
 
 ```bash
@@ -321,30 +583,39 @@ is permissive.
 ./gradlew integrationTest        # Testcontainers: Oracle XE -> PostgreSQL (Docker required)
 ./gradlew publishToMavenLocal    # install 0.1.0-SNAPSHOT locally
 ./gradlew publish                # publish a Maven Central compatible staging repository
+./gradlew bundleRelease          # build build/central-bundle/*.zip
 ```
 
 `./gradlew build` also runs `integrationTest`; the Testcontainers test is skipped automatically when
-Docker is unavailable.
+Docker is unavailable. Checkstyle runs as part of `check`. Dependency versions are pinned by
+`gradle.lockfile`; update them intentionally with `./gradlew dependencies --write-locks`.
 
-The `publish` task writes to `build/staging-repo`. That directory is a signed bundle source for the
-Maven Central Portal. Configure GPG signing with Gradle properties:
+The `publish` task writes to `build/staging-repo`. `bundleRelease` zips it for the Maven Central
+Portal. Configure GPG signing with Gradle properties:
 
 ```properties
 signingKey=<ascii-armored-key>
 signingPassword=<passphrase>
 ```
 
-The POM already contains license, SCM and developer metadata; replace the placeholder SCM URL with
-the real repository URL before the first central release.
+For a tagged release the GitHub Actions workflow `.github/workflows/release.yml` runs the signed
+build, uploads the bundle as an artifact and, when `CENTRAL_TOKEN` is configured, submits it to the
+Central Portal with `publishingType=AUTOMATIC`. Required repository secrets:
+
+- `SIGNING_KEY` — ASCII-armored GPG private key;
+- `SIGNING_PASSWORD` — GPG passphrase;
+- `CENTRAL_TOKEN` — Central Portal user token.
+
+The POM already contains license, SCM and developer metadata. The release version is taken from the
+`v*` tag (or the `version` input for manual runs) through `-PreleaseVersion`.
 
 ## Repository layout
 
 ```
-src/main/java/io/eyesyes/migration
+src/main/java/io/github/baileyseye/migration
 ├── config/     properties + auto-configuration + startup hooks
 ├── core/       metadata, type mapping, readers, writers, planner, validation, engine
-├── job/        runner, job state, audit repository
-└── web/        optional REST controller
+└── job/        runner, job state, audit repository
 
 src/test/java  unit tests + Testcontainers integration test
 samples/       standalone consumer example (not part of the build)
