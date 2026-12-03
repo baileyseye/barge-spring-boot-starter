@@ -15,7 +15,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Build and unit test
         run: ./gradlew build -x integrationTest --no-daemon
       - name: Upload test report
@@ -33,7 +33,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: Oracle XE -> PostgreSQL integration test
         run: ./gradlew integrationTest --no-daemon
       - name: Upload integration report
