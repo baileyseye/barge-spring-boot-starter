@@ -6,7 +6,7 @@ plugins {
   checkstyle
   `maven-publish`
   signing
-  id("org.springframework.boot") version "3.5.16"
+  id("org.springframework.boot") version "4.2.0"
 }
 
 group = "io.github.baileyseye"
