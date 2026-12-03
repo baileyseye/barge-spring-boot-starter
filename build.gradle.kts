@@ -66,7 +66,7 @@ dependencies {
   testImplementation("org.assertj:assertj-core")
   testImplementation("org.testcontainers:junit-jupiter:1.21.3")
   testImplementation("org.testcontainers:postgresql:1.21.3")
-  testImplementation("org.testcontainers:oracle-xe:1.21.3")
+  testImplementation("org.testcontainers:oracle-xe:1.21.4")
   testRuntimeOnly("com.oracle.database.jdbc:ojdbc11")
   testRuntimeOnly("org.postgresql:postgresql")
   testRuntimeOnly("org.junit.platform:junit-platform-launcher")
