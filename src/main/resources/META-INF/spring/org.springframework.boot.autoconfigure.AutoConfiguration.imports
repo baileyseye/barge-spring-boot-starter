@@ -1,0 +1,2 @@
+io.eyesyes.migration.config.EyesYesOracleMigrationAutoConfiguration
+io.eyesyes.migration.config.EyesYesMigrationWebAutoConfiguration

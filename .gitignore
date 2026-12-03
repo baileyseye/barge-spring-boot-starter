@@ -1,0 +1,23 @@
+.gradle/
+build/
+out/
+target/
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+*.hprof
+
+# Local secrets / signing material
+gradle.properties.local
+*.gpg
+*.asc
+*.keystore
+.env
+
+# Testcontainers / local databases
+/.testcontainers/

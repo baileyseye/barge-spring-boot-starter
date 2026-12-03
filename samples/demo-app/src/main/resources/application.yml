@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: eyesyes-migration-demo
+
+  # The PostgreSQL target. It is reused by the starter as-is.
+  datasource:
+    url: jdbc:postgresql://localhost:5432/app
+    username: postgres
+    password: postgres
+    driver-class-name: org.postgresql.Driver
+
+eyesyes:
+  migration:
+    source:
+      url: jdbc:oracle:thin:@//localhost:1521/FREEPDB1
+      username: app
+      password: app
+      schema: APP
+    include-tables:
+      - APP_USERS
+      - APP_ORDERS
+    chunk-size: 5000
+    truncate-before-load: true
+    validate-after-load: true
+
+    # Uncomment to migrate automatically when the application is ready.
+    # run-on-startup:
+    #   enabled: true
+
+    # Uncomment to expose /eyesyes/migration/* endpoints.
+    # web:
+    #   enabled: true
+
+server:
+  port: 8080
