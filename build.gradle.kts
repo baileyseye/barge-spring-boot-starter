@@ -64,7 +64,7 @@ dependencies {
   testImplementation("org.springframework.boot:spring-boot-actuator")
   testImplementation("io.micrometer:micrometer-core")
   testImplementation("org.assertj:assertj-core")
-  testImplementation("org.testcontainers:junit-jupiter:1.21.3")
+  testImplementation("org.testcontainers:junit-jupiter:1.21.4")
   testImplementation("org.testcontainers:postgresql:1.21.3")
   testImplementation("org.testcontainers:oracle-xe:1.21.3")
   testRuntimeOnly("com.oracle.database.jdbc:ojdbc11")
