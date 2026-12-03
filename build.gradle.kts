@@ -43,13 +43,13 @@ repositories {
 }
 
 dependencies {
-  api(platform("org.springframework.boot:spring-boot-dependencies:3.5.16"))
+  api(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
 
   api("org.springframework.boot:spring-boot-autoconfigure")
   api("org.springframework:spring-jdbc")
   api("org.slf4j:slf4j-api")
 
-  annotationProcessor(platform("org.springframework.boot:spring-boot-dependencies:3.5.16"))
+  annotationProcessor(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
   annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
   compileOnly("org.springframework.boot:spring-boot-configuration-processor")
 
