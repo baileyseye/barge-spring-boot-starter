@@ -4,7 +4,7 @@
       <stop offset="0" stop-color="#14263D"/>
       <stop offset="1" stop-color="#0A101C"/>
     </linearGradient>
-    <linearGradient id="hull" x1="0" y1="0" x2="1" y2="0">
+    <linearGradient id="hull" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#2DD4BF"/>
       <stop offset="1" stop-color="#0D9488"/>
     </linearGradient>
@@ -13,35 +13,42 @@
       <stop offset="1" stop-color="#CBD5E1"/>
     </linearGradient>
     <filter id="softShadow" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.35"/>
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.32"/>
     </filter>
   </defs>
 
   <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
-  <circle cx="512" cy="430" r="320" fill="#2DD4BF" opacity="0.055"/>
+  <circle cx="512" cy="460" r="330" fill="#2DD4BF" opacity="0.055"/>
 
-  <!-- Migration arrow -->
-  <path d="M238 300 C 372 168, 652 168, 788 300" fill="none" stroke="#F97316" stroke-width="34" stroke-linecap="round"/>
-  <path d="M742 254 L 794 302 L 736 346" fill="none" stroke="#F97316" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Direction arrow: Oracle -> PostgreSQL -->
+  <rect x="294" y="282" width="420" height="34" rx="17" fill="#F97316"/>
+  <path d="M688 248 L786 299 L688 350 Z" fill="#F97316"/>
+
+  <!-- Cabin -->
+  <g>
+    <rect x="236" y="496" width="174" height="28" rx="14" fill="#115E59"/>
+    <rect x="252" y="514" width="142" height="106" rx="16" fill="#0F766E"/>
+    <rect x="278" y="542" width="42" height="34" rx="8" fill="#E2E8F0" opacity="0.92"/>
+    <rect x="332" y="542" width="42" height="34" rx="8" fill="#E2E8F0" opacity="0.92"/>
+  </g>
 
   <!-- Database cargo -->
   <g filter="url(#softShadow)">
-    <path d="M394 352 L394 540 A118 42 0 0 0 630 540 L630 352 Z" fill="url(#db)"/>
-    <ellipse cx="512" cy="352" rx="118" ry="42" fill="#FFFFFF"/>
-    <path d="M394 432 A118 42 0 0 0 630 432" fill="none" stroke="#0E1726" stroke-width="13" opacity="0.16"/>
-    <path d="M394 502 A118 42 0 0 0 630 502" fill="none" stroke="#0E1726" stroke-width="13" opacity="0.16"/>
+    <rect x="436" y="594" width="232" height="28" rx="14" fill="#0F766E"/>
+    <path d="M448 388 L448 572 A104 36 0 0 0 656 572 L656 388 Z" fill="url(#db)"/>
+    <ellipse cx="552" cy="388" rx="104" ry="36" fill="#FFFFFF"/>
+    <path d="M448 462 A104 36 0 0 0 656 462" fill="none" stroke="#0E1726" stroke-width="12" opacity="0.15"/>
+    <path d="M448 526 A104 36 0 0 0 656 526" fill="none" stroke="#0E1726" stroke-width="12" opacity="0.15"/>
   </g>
 
-  <!-- Barge deck and hull -->
-  <rect x="338" y="566" width="348" height="34" rx="17" fill="#0F766E"/>
-  <path d="M206 600 L818 600 L744 736 C 726 766, 686 784, 512 784 C 338 784, 298 766, 280 736 Z" fill="url(#hull)"/>
-  <path d="M288 600 L736 600" stroke="#062925" stroke-width="16" opacity="0.22"/>
+  <!-- Side-view barge hull -->
+  <path d="M206 620 L818 620 L786 704 Q778 730 748 730 L276 730 Q246 730 238 704 Z" fill="url(#hull)"/>
+  <path d="M266 620 L758 620" stroke="#062925" stroke-width="16" opacity="0.2"/>
+  <circle cx="336" cy="668" r="14" fill="#062925" opacity="0.22"/>
+  <circle cx="552" cy="668" r="14" fill="#062925" opacity="0.22"/>
+  <circle cx="700" cy="668" r="14" fill="#062925" opacity="0.22"/>
 
   <!-- Water -->
-  <path d="M168 846 C 252 814, 336 878, 420 846 C 504 814, 588 878, 672 846 C 756 814, 840 866, 884 846" fill="none" stroke="#1E3A5F" stroke-width="22" stroke-linecap="round"/>
-  <path d="M212 906 C 296 874, 380 938, 464 906 C 548 874, 632 938, 716 906 C 780 882, 836 916, 860 906" fill="none" stroke="#17304D" stroke-width="18" stroke-linecap="round"/>
-
-  <!-- Accents -->
-  <circle cx="196" cy="520" r="15" fill="#F97316"/>
-  <circle cx="828" cy="520" r="15" fill="#2DD4BF"/>
+  <path d="M154 786 C 244 754, 334 818, 424 786 C 514 754, 604 818, 694 786 C 784 754, 864 806, 892 786" fill="none" stroke="#1E3A5F" stroke-width="22" stroke-linecap="round"/>
+  <path d="M200 846 C 290 814, 380 878, 470 846 C 560 814, 650 878, 740 846 C 804 822, 850 856, 868 846" fill="none" stroke="#17304D" stroke-width="18" stroke-linecap="round"/>
 </svg>
