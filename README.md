@@ -1,6 +1,17 @@
-# Barge Spring Boot Starter
+<p align="center">
+  <img src="docs/logo.png" alt="Barge" width="160">
+</p>
 
-[![CI](https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml/badge.svg)](https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml)
+<h1 align="center">Barge Spring Boot Starter</h1>
+
+<p align="center">
+  <a href="https://central.sonatype.com/artifact/io.github.baileyseye/barge-spring-boot-starter"><img alt="Maven Central" src="https://img.shields.io/maven-central/v/io.github.baileyseye/barge-spring-boot-starter.svg?label=Maven%20Central"></a>
+  <a href="https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Java 17+" src="https://img.shields.io/badge/Java-17%2B-blue.svg">
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache%202.0-blue.svg"></a>
+</p>
+
+<p align="center">One-way Oracle → PostgreSQL data migration for Spring Boot.</p>
 
 Requires Java 17+ and Spring Boot 3.5.x.
 
@@ -21,7 +32,7 @@ PostgreSQL tables by name, streams rows in chunks, writes them with `COPY`, vali
 statistics and records every job in the `migration_job` audit table.
 
 ```
-io.github.baileyseye:barge-spring-boot-starter:0.1.0-SNAPSHOT
+io.github.baileyseye:barge-spring-boot-starter:0.1.0
 ```
 
 ## Features
@@ -80,7 +91,7 @@ load:
 Gradle:
 
 ```kotlin
-implementation("io.github.baileyseye:barge-spring-boot-starter:0.1.0-SNAPSHOT")
+implementation("io.github.baileyseye:barge-spring-boot-starter:0.1.0")
 ```
 
 Maven:
@@ -89,7 +100,7 @@ Maven:
 <dependency>
   <groupId>io.github.baileyseye</groupId>
   <artifactId>barge-spring-boot-starter</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 ```
 
@@ -581,7 +592,7 @@ called out explicitly. The jar declares `Automatic-Module-Name: io.github.bailey
 ```bash
 ./gradlew build                  # unit tests, jar, sources jar and javadoc jar
 ./gradlew integrationTest        # Testcontainers: Oracle XE -> PostgreSQL (Docker required)
-./gradlew publishToMavenLocal    # install 0.1.0-SNAPSHOT locally
+./gradlew publishToMavenLocal    # install the current snapshot locally
 ./gradlew publish                # publish a Maven Central compatible staging repository
 ./gradlew bundleRelease          # build build/central-bundle/*.zip
 ```
