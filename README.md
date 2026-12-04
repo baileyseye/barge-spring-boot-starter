@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo.png" alt="Barge" width="160">
+  <img src="docs/barge-logo.png" alt="Barge" width="200">
 </p>
 
 <h1 align="center">Barge Spring Boot Starter</h1>
