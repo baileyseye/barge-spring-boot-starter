@@ -19,6 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+      # Gradle reads ORG_GRADLE_PROJECT_* as project properties. Passing the key and
+      # passphrase through the environment avoids shell interpolation of secrets.
+      ORG_GRADLE_PROJECT_signingKey: ${{ secrets.SIGNING_KEY }}
+      ORG_GRADLE_PROJECT_signingPassword: ${{ secrets.SIGNING_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,14 +42,9 @@ jobs:
           fi
 
       - name: Build, test and create signed staging repository
-        env:
-          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           ./gradlew clean build publish bundleRelease \
             -PreleaseVersion="${RELEASE_VERSION}" \
-            -PsigningKey="${SIGNING_KEY}" \
-            -PsigningPassword="${SIGNING_PASSWORD}" \
             --no-daemon
 
       - name: Upload Maven Central bundle
