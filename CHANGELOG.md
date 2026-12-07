@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The release workflow creates a GitHub Release for every `v*` tag, in addition to the Central
+  Portal upload.
+
 ## [0.2.0] - 2026-12-07
 
 ### Security

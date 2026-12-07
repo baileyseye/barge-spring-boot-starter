@@ -12,7 +12,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   release:
@@ -62,3 +62,17 @@ jobs:
             -H "Authorization: Bearer ${CENTRAL_TOKEN}" \
             -F "bundle=@${BUNDLE}" \
             "https://central.sonatype.com/api/v1/publisher/upload?name=barge-${RELEASE_VERSION}&publishingType=AUTOMATIC"
+
+      - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "GitHub release $GITHUB_REF_NAME already exists; skipping"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "$RELEASE_VERSION" \
+              --generate-notes \
+              --latest
+          fi

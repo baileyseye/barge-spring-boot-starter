@@ -641,8 +641,10 @@ signingPassword=<passphrase>
 ```
 
 For a tagged release the GitHub Actions workflow `.github/workflows/release.yml` runs the signed
-build, uploads the bundle as an artifact and, when `CENTRAL_TOKEN` is configured, submits it to the
-Central Portal with `publishingType=AUTOMATIC`. Required repository secrets:
+build, uploads the bundle as an artifact, submits it to the Central Portal with
+`publishingType=AUTOMATIC` when `CENTRAL_TOKEN` is configured, and creates a GitHub Release with
+generated notes. A manual `workflow_dispatch` run builds and uploads the bundle but does not create a
+release page because it has no tag. Required repository secrets:
 
 - `SIGNING_KEY` — ASCII-armored GPG private key;
 - `SIGNING_PASSWORD` — GPG passphrase;
