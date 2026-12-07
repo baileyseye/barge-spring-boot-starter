@@ -2,6 +2,7 @@ package io.github.baileyseye.migration.job;
 
 import io.github.baileyseye.migration.core.MigrationEngine;
 import io.github.baileyseye.migration.core.exception.MigrationCancelledException;
+import io.github.baileyseye.migration.core.exception.MigrationConflictException;
 import io.github.baileyseye.migration.core.exception.MigrationJobNotFoundException;
 import io.github.baileyseye.migration.core.model.JobStatus;
 import io.github.baileyseye.migration.core.model.MigrationReport;
@@ -144,9 +145,10 @@ public class MigrationRunner {
       return state.getJobId();
     } catch (RejectedExecutionException exception) {
       jobs.remove(state.getJobId());
-      auditRepository.fail(state.getJobId(), "Migration executor rejected the job");
+      auditRepository.fail(state.getJobId(), "Migration executor queue is full");
       state.fail(exception);
-      throw exception;
+      throw new MigrationConflictException("Migration executor queue is full; retry the job later "
+        + "when running jobs have finished", exception);
     } catch (RuntimeException exception) {
       jobs.remove(state.getJobId());
       auditRepository.fail(state.getJobId(), exception.getMessage());

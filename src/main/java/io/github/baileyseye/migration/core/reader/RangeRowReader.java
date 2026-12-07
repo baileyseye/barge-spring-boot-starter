@@ -2,6 +2,7 @@ package io.github.baileyseye.migration.core.reader;
 
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 
 /**
  * Optional extension of {@link RowReader} for range-based parallel loading.
@@ -11,11 +12,11 @@ import java.util.Map;
  */
 public interface RangeRowReader extends RowReader {
 
-  /** Returns the minimum key of a table or {@link Long#MIN_VALUE} when the table is empty. */
-  long minKey(String table, String keyColumn);
+  /** Returns the minimum key of a table, or empty when the table is empty. */
+  OptionalLong minKey(String table, String keyColumn);
 
-  /** Returns the maximum key of a table or {@link Long#MIN_VALUE} when the table is empty. */
-  long maxKey(String table, String keyColumn);
+  /** Returns the maximum key of a table, or empty when the table is empty. */
+  OptionalLong maxKey(String table, String keyColumn);
 
   /** Reads up to {@code limit} rows inside {@code (afterKey, maxKeyInclusive]} ordered by key. */
   List<Map<String, Object>> readPage(

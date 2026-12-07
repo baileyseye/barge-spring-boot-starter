@@ -27,6 +27,7 @@ final class CsvCopyReader extends Reader {
   private final Iterator<Map<String, Object>> rows;
   private final TablePlan plan;
   private final CopyValueFormatter formatter;
+  private final Map<String, String> rowKeys;
   private final StringBuilder pending = new StringBuilder(BUFFER_SIZE);
   private final char[] charBuffer = new char[BUFFER_SIZE];
   private final byte[] byteBuffer = new byte[BUFFER_SIZE];
@@ -42,6 +43,7 @@ final class CsvCopyReader extends Reader {
     this.plan = plan;
     this.rows = rows.iterator();
     this.formatter = formatter;
+    this.rowKeys = RowKeyResolver.resolve(plan, rows);
   }
 
   @Override
@@ -120,7 +122,7 @@ final class CsvCopyReader extends Reader {
       }
 
       ColumnPlan column = plan.columns().get(columnIndex++);
-      Object value = value(row, column.sourceColumn());
+      Object value = RowKeyResolver.value(row, rowKeys.get(column.sourceColumn()));
 
       if (value == null) {
         continue;
@@ -195,20 +197,6 @@ final class CsvCopyReader extends Reader {
     } catch (SQLException exception) {
       throw new IOException("Unable to stream Oracle BLOB value", exception);
     }
-  }
-
-  private Object value(Map<String, Object> row, String column) {
-    Object direct = row.get(column);
-
-    if (direct != null || row.containsKey(column)) {
-      return direct;
-    }
-
-    return row.entrySet().stream()
-      .filter(entry -> entry.getKey().equalsIgnoreCase(column))
-      .map(Map.Entry::getValue)
-      .findFirst()
-      .orElse(null);
   }
 
   @Override

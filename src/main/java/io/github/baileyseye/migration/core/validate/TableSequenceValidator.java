@@ -6,6 +6,7 @@ import io.github.baileyseye.migration.core.writer.TargetWriter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 
 /**
  * Verifies that identity and sequence columns are positioned at or above the loaded maximum value.
@@ -45,16 +46,17 @@ public class TableSequenceValidator implements MigrationValidator {
           continue;
         }
 
-        long max = targetWriter.maxKey(plan.targetTable(), column);
+        OptionalLong max = targetWriter.maxKey(plan.targetTable(), column);
 
-        if (max == Long.MIN_VALUE) {
+        if (max.isEmpty()) {
           continue;
         }
 
         checked = true;
 
-        if (lastValue < max) {
-          differences.add("sequence last_value=" + lastValue + " < MAX(" + column + ")=" + max);
+        if (lastValue < max.getAsLong()) {
+          differences.add("sequence last_value=" + lastValue + " < MAX(" + column + ")="
+            + max.getAsLong());
         }
       }
 

@@ -7,6 +7,7 @@ import io.github.baileyseye.migration.core.metadata.MetadataProvider;
 import io.github.baileyseye.migration.core.model.ColumnMetadata;
 import io.github.baileyseye.migration.core.model.ColumnPlan;
 import io.github.baileyseye.migration.core.model.TablePlan;
+import io.github.baileyseye.migration.core.util.ReflectionMethods;
 import io.github.baileyseye.migration.core.writer.CopyValueFormatter;
 import io.github.baileyseye.migration.core.writer.TargetWriter;
 import java.io.IOException;
@@ -15,6 +16,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Reader;
 import java.io.Writer;
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
@@ -46,11 +48,16 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /**
  * Computes a full-table multiset checksum from source and target.
  *
- * <p>Each row is hashed independently over all planned columns. Table hashes are summed in a
- * 256-bit space, so the result is order-independent, works without a primary key and still catches
- * duplicate/missing/reordered-value differences with cryptographic collision resistance.
+ * <p>Each row is hashed independently over all planned columns. Per-row SHA-256 digests are summed
+ * modulo 2^256, so the result is order-independent, works without a primary key and catches
+ * duplicate, missing and reordered-value differences. The additive multiset hash is intended to
+ * detect accidental corruption during migration; it is not a security primitive and must not be
+ * used to authenticate data from an untrusted writer.
  */
 public class TableChecksumReader {
+
+  private static final BigInteger CHECKSUM_MODULUS = BigInteger.ONE.shiftLeft(256);
+  private static final BigInteger CHECKSUM_MASK = CHECKSUM_MODULUS.subtract(BigInteger.ONE);
 
   private final JdbcTemplate sourceJdbcTemplate;
   private final JdbcTemplate targetJdbcTemplate;
@@ -125,7 +132,7 @@ public class TableChecksumReader {
           try (ResultSet resultSet = statement.executeQuery()) {
             while (resultSet.next()) {
               try {
-                sum[0] = sum[0].add(hashRow(resultSet, specs));
+                sum[0] = sum[0].add(hashRow(resultSet, specs)).and(CHECKSUM_MASK);
               } catch (IOException exception) {
                 throw new SQLException("Unable to hash row", exception);
               }
@@ -370,26 +377,24 @@ public class TableChecksumReader {
     String type = value.getClass().getName();
 
     if (type.equals("oracle.sql.INTERVALDS")) {
-      try {
-        return (Duration) value.getClass().getMethod("getDuration").invoke(value);
-      } catch (ReflectiveOperationException exception) {
-        return null;
-      }
+      Object duration = invokeOrNull(value, "getDuration");
+
+      return duration instanceof Duration result ? result : null;
     }
 
     if (type.equals("org.postgresql.util.PGInterval")) {
-      try {
-        int days = (int) value.getClass().getMethod("getDays").invoke(value);
-        int hours = (int) value.getClass().getMethod("getHours").invoke(value);
-        int minutes = (int) value.getClass().getMethod("getMinutes").invoke(value);
-        int seconds = (int) value.getClass().getMethod("getWholeSeconds").invoke(value);
-        int micros = (int) value.getClass().getMethod("getMicroSeconds").invoke(value);
+      Object days = invokeOrNull(value, "getDays");
+      Object hours = invokeOrNull(value, "getHours");
+      Object minutes = invokeOrNull(value, "getMinutes");
+      Object seconds = invokeOrNull(value, "getWholeSeconds");
+      Object micros = invokeOrNull(value, "getMicroSeconds");
 
-        return Duration.ofDays(days).plusHours(hours).plusMinutes(minutes)
-          .plusSeconds(seconds).plusNanos(micros * 1_000L);
-      } catch (ReflectiveOperationException exception) {
+      if (days == null || hours == null || minutes == null || seconds == null || micros == null) {
         return null;
       }
+
+      return Duration.ofDays((int) days).plusHours((int) hours).plusMinutes((int) minutes)
+        .plusSeconds((int) seconds).plusNanos((int) micros * 1_000L);
     }
 
     return null;
@@ -403,22 +408,20 @@ public class TableChecksumReader {
     String type = value.getClass().getName();
 
     if (type.equals("oracle.sql.INTERVALYM")) {
-      try {
-        return (Period) value.getClass().getMethod("getPeriod").invoke(value);
-      } catch (ReflectiveOperationException exception) {
-        return null;
-      }
+      Object period = invokeOrNull(value, "getPeriod");
+
+      return period instanceof Period result ? result : null;
     }
 
     if (type.equals("org.postgresql.util.PGInterval")) {
-      try {
-        int years = (int) value.getClass().getMethod("getYears").invoke(value);
-        int months = (int) value.getClass().getMethod("getMonths").invoke(value);
+      Object years = invokeOrNull(value, "getYears");
+      Object months = invokeOrNull(value, "getMonths");
 
-        return Period.of(years, months, 0);
-      } catch (ReflectiveOperationException exception) {
+      if (years == null || months == null) {
         return null;
       }
+
+      return Period.of((int) years, (int) months, 0);
     }
 
     return null;
@@ -467,10 +470,30 @@ public class TableChecksumReader {
   }
 
   private Object invoke(Object value, String methodName, Class<?>[] parameterTypes, Object... arguments) {
+    Method method = ReflectionMethods.find(value.getClass(), methodName, parameterTypes);
+
+    if (method == null) {
+      return value;
+    }
+
     try {
-      return value.getClass().getMethod(methodName, parameterTypes).invoke(value, arguments);
+      return method.invoke(value, arguments);
     } catch (ReflectiveOperationException exception) {
       return value;
+    }
+  }
+
+  private Object invokeOrNull(Object value, String methodName) {
+    Method method = ReflectionMethods.find(value.getClass(), methodName);
+
+    if (method == null) {
+      return null;
+    }
+
+    try {
+      return method.invoke(value);
+    } catch (ReflectiveOperationException exception) {
+      return null;
     }
   }
 

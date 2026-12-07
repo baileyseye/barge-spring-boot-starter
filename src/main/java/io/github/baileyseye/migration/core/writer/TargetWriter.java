@@ -6,6 +6,7 @@ import io.github.baileyseye.migration.core.model.TablePlan;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 /** Target writer SPI. Replace the default bean to use a different PostgreSQL access strategy. */
 public interface TargetWriter {
@@ -22,7 +23,10 @@ public interface TargetWriter {
 
   boolean isEmpty(String table);
 
-  long maxKey(String table, String column);
+  /**
+   * Returns the maximum key in the table, or empty when the table has no rows.
+   */
+  OptionalLong maxKey(String table, String column);
 
   void truncate(List<String> tables);
 
@@ -41,11 +45,11 @@ public interface TargetWriter {
   }
 
   /**
-   * Returns the maximum key inside {@code [from, to]} or {@link Long#MIN_VALUE} when the range is
-   * empty. The default throws {@link UnsupportedOperationException}; writers that return
-   * {@code true} from {@link #supportsRangeResume()} must override it.
+   * Returns the maximum key inside {@code [from, to]}, or empty when the range is empty. The
+   * default throws {@link UnsupportedOperationException}; writers that return {@code true} from
+   * {@link #supportsRangeResume()} must override it.
    */
-  default long maxKeyBetween(String table, String column, long from, long to) {
+  default OptionalLong maxKeyBetween(String table, String column, long from, long to) {
     throw new UnsupportedOperationException("TargetWriter does not support range resume");
   }
 
@@ -70,6 +74,14 @@ public interface TargetWriter {
 
   /** Session-level PostgreSQL advisory lock. */
   interface AdvisoryLock extends AutoCloseable {
+
+    /**
+     * Verifies that the lock is still held. The PostgreSQL writer reconnects and re-acquires a
+     * lost session-level lock, or fails the job when another instance took it. The default is a
+     * no-op so third-party writers remain source-compatible.
+     */
+    default void verify() {
+    }
 
     @Override
     void close();

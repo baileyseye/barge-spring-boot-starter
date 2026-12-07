@@ -27,6 +27,7 @@ import io.github.baileyseye.migration.job.MigrationJobState;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -63,10 +64,10 @@ class RangeTableLoaderTest {
     properties.setRangeParallelism(3);
     properties.setChunkSize(2);
     properties.setResumeEnabled(true);
-    when(reader.minKey("src", "ID")).thenReturn(1L);
-    when(reader.maxKey("src", "ID")).thenReturn(9L);
+    when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
+    when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(9L));
     when(writer.maxKeyBetween(eq("t"), eq("id"), anyLong(), anyLong()))
-      .thenReturn(Long.MIN_VALUE);
+      .thenReturn(OptionalLong.empty());
     when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
       .thenAnswer(invocation -> page(invocation.getArgument(3), invocation.getArgument(4),
         invocation.getArgument(5)));
@@ -74,7 +75,7 @@ class RangeTableLoaderTest {
       .thenAnswer(invocation -> (long) ((List<?>) invocation.getArgument(1)).size());
 
     long loaded = loader.load("job", plan, 0, reader, writer, retryExecutor(),
-      transactionTemplate, state, auditRepository);
+      transactionTemplate, state, auditRepository, null);
 
     assertThat(loaded).isEqualTo(9);
     verify(writer, times(3)).maxKeyBetween(eq("t"), eq("id"), anyLong(), anyLong());
@@ -85,8 +86,8 @@ class RangeTableLoaderTest {
   void stopsWritingAfterCancellation() {
     properties.setRangeParallelism(1);
     properties.setChunkSize(2);
-    when(reader.minKey("src", "ID")).thenReturn(1L);
-    when(reader.maxKey("src", "ID")).thenReturn(5L);
+    when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
+    when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(5L));
     when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
       .thenAnswer(invocation -> page(invocation.getArgument(3), invocation.getArgument(4),
         invocation.getArgument(5)));
@@ -103,7 +104,7 @@ class RangeTableLoaderTest {
     }).when(state).checkCancelled();
 
     assertThatThrownBy(() -> loader.load("job", plan, 0, reader, writer, retryExecutor(),
-      transactionTemplate, state, auditRepository))
+      transactionTemplate, state, auditRepository, null))
       .isInstanceOf(MigrationCancelledException.class);
 
     verify(writer, times(1)).write(eq(plan), anyList());
@@ -114,8 +115,8 @@ class RangeTableLoaderTest {
     properties.setRangeParallelism(2);
     properties.setChunkSize(1);
     properties.setShutdownTimeoutSeconds(5);
-    when(reader.minKey("src", "ID")).thenReturn(1L);
-    when(reader.maxKey("src", "ID")).thenReturn(2L);
+    when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
+    when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(2L));
     when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
       .thenAnswer(invocation -> {
         long to = invocation.getArgument(4);
@@ -135,7 +136,7 @@ class RangeTableLoaderTest {
     });
 
     assertThatThrownBy(() -> loader.load("job", plan, 0, reader, writer, retryExecutor(),
-      transactionTemplate, state, auditRepository))
+      transactionTemplate, state, auditRepository, null))
       .isInstanceOf(IllegalStateException.class)
       .hasMessageContaining("boom");
 
@@ -151,8 +152,8 @@ class RangeTableLoaderTest {
     properties.setChunkSize(1);
     properties.setShutdownTimeoutSeconds(1);
     properties.setRangeLoadTimeoutSeconds(0);
-    when(reader.minKey("src", "ID")).thenReturn(1L);
-    when(reader.maxKey("src", "ID")).thenReturn(1L);
+    when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
+    when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(1L));
     when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
       .thenAnswer(invocation -> {
         long after = invocation.getArgument(3);
@@ -170,7 +171,7 @@ class RangeTableLoaderTest {
       .thenAnswer(invocation -> (long) ((List<?>) invocation.getArgument(1)).size());
 
     long loaded = loader.load("job", plan, 0, reader, writer, retryExecutor(),
-      transactionTemplate, state, auditRepository);
+      transactionTemplate, state, auditRepository, null);
 
     assertThat(loaded).isEqualTo(1);
   }
@@ -181,8 +182,8 @@ class RangeTableLoaderTest {
     properties.setChunkSize(1);
     properties.setShutdownTimeoutSeconds(1);
     properties.setRangeLoadTimeoutSeconds(1);
-    when(reader.minKey("src", "ID")).thenReturn(1L);
-    when(reader.maxKey("src", "ID")).thenReturn(1L);
+    when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
+    when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(1L));
     CountDownLatch release = new CountDownLatch(1);
     when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
       .thenAnswer(invocation -> {
@@ -195,7 +196,7 @@ class RangeTableLoaderTest {
 
     long started = System.nanoTime();
     assertThatThrownBy(() -> loader.load("job", plan, 0, reader, writer, retryExecutor(),
-      transactionTemplate, state, auditRepository))
+      transactionTemplate, state, auditRepository, null))
       .isInstanceOf(MigrationException.class)
       .hasMessageContaining("timed out");
 
@@ -210,8 +211,8 @@ class RangeTableLoaderTest {
     properties.setRangeParallelism(1);
     properties.setChunkSize(1);
     properties.setShutdownTimeoutSeconds(5);
-    when(reader.minKey("src", "ID")).thenReturn(1L);
-    when(reader.maxKey("src", "ID")).thenReturn(2L);
+    when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
+    when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(2L));
     when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
       .thenAnswer(invocation -> {
         long after = invocation.getArgument(3);
@@ -238,7 +239,7 @@ class RangeTableLoaderTest {
     Thread loadThread = new Thread(() -> {
       try {
         loader.load("job", plan, 0, reader, writer, retryExecutor(), transactionTemplate,
-          state, auditRepository);
+          state, auditRepository, null);
       } catch (Throwable throwable) {
         failure.set(throwable);
       }

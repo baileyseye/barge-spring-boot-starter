@@ -11,6 +11,7 @@ import io.github.baileyseye.migration.core.writer.TargetWriter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
 
 class TableSequenceValidatorTest {
@@ -24,7 +25,7 @@ class TableSequenceValidatorTest {
   @Test
   void passesWhenSequenceIsAtOrAboveTheMaximumKey() {
     when(targetWriter.sequenceLastValues("users")).thenReturn(Map.of("id", 42L));
-    when(targetWriter.maxKey("users", "id")).thenReturn(42L);
+    when(targetWriter.maxKey("users", "id")).thenReturn(OptionalLong.of(42L));
 
     List<ValidationResult> results = validator.validate(List.of(plan));
 
@@ -37,7 +38,7 @@ class TableSequenceValidatorTest {
   @Test
   void reportsMismatchWhenSequenceLagsBehindTheMaximumKey() {
     when(targetWriter.sequenceLastValues("users")).thenReturn(Map.of("id", 10L));
-    when(targetWriter.maxKey("users", "id")).thenReturn(42L);
+    when(targetWriter.maxKey("users", "id")).thenReturn(OptionalLong.of(42L));
 
     List<ValidationResult> results = validator.validate(List.of(plan));
 
@@ -60,7 +61,7 @@ class TableSequenceValidatorTest {
   @Test
   void skipsEmptyTarget() {
     when(targetWriter.sequenceLastValues("users")).thenReturn(Map.of("id", 5L));
-    when(targetWriter.maxKey("users", "id")).thenReturn(Long.MIN_VALUE);
+    when(targetWriter.maxKey("users", "id")).thenReturn(OptionalLong.empty());
 
     assertThat(validator.validate(List.of(plan))).isEmpty();
   }
@@ -70,8 +71,8 @@ class TableSequenceValidatorTest {
     TablePlan noKey = new TablePlan("LOG", "log",
       List.of(new ColumnPlan("MSG", "msg", "TEXT")), null, null);
     when(targetWriter.sequenceLastValues("log")).thenReturn(Map.of("id", 5L, "other", 100L));
-    when(targetWriter.maxKey("log", "id")).thenReturn(10L);
-    when(targetWriter.maxKey("log", "other")).thenReturn(50L);
+    when(targetWriter.maxKey("log", "id")).thenReturn(OptionalLong.of(10L));
+    when(targetWriter.maxKey("log", "other")).thenReturn(OptionalLong.of(50L));
 
     List<ValidationResult> results = validator.validate(List.of(noKey));
 

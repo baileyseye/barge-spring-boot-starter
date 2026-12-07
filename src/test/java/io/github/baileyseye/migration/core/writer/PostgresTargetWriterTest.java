@@ -1,15 +1,31 @@
 package io.github.baileyseye.migration.core.writer;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 import io.github.baileyseye.migration.config.BargeMigrationProperties;
 import io.github.baileyseye.migration.core.exception.MigrationConfigurationException;
+import io.github.baileyseye.migration.core.exception.MigrationConflictException;
+import io.github.baileyseye.migration.core.model.ColumnPlan;
+import io.github.baileyseye.migration.core.model.TablePlan;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -19,6 +35,9 @@ class PostgresTargetWriterTest {
   private final JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
   private final PostgresTargetWriter writer = new PostgresTargetWriter(
     dataSource, jdbcTemplate, new BargeMigrationProperties(), new CopyValueFormatter());
+
+  private final TablePlan plan = new TablePlan("src", "app_users",
+    List.of(new ColumnPlan("ID", "id", "bigint")), "ID", "id");
 
   @AfterEach
   void clearTransactionState() {
@@ -41,5 +60,73 @@ class PostgresTargetWriterTest {
     writer.vacuum("app_users");
 
     verify(jdbcTemplate).execute("VACUUM (ANALYZE) \"app_users\"");
+  }
+
+  @Test
+  void returnsTheBatchCountReportedByTheDriver() {
+    doReturn(new int[]{1, 1}).when(jdbcTemplate)
+      .batchUpdate(anyString(), any(BatchPreparedStatementSetter.class));
+
+    long written = writer.write(plan, List.of(Map.of("ID", 1L), Map.of("ID", 2L)));
+
+    assertThat(written).isEqualTo(2);
+  }
+
+  @Test
+  void countsSuccessWithoutCountAsOneInsertedRow() {
+    doReturn(new int[]{Statement.SUCCESS_NO_INFO, Statement.SUCCESS_NO_INFO})
+      .when(jdbcTemplate).batchUpdate(anyString(), any(BatchPreparedStatementSetter.class));
+
+    long written = writer.write(plan, List.of(Map.of("ID", 1L), Map.of("ID", 2L)));
+
+    assertThat(written).isEqualTo(2);
+  }
+
+  @Test
+  void returnsNullWhenAnotherInstanceHoldsTheAdvisoryLock() throws Exception {
+    Connection connection = lockConnection(false);
+    when(dataSource.getConnection()).thenReturn(connection);
+
+    assertThat(writer.tryLock(42L)).isNull();
+  }
+
+  @Test
+  void reacquiresTheAdvisoryLockAfterTheDedicatedConnectionDies() throws Exception {
+    Connection first = lockConnection(true);
+    Connection second = lockConnection(true);
+    when(dataSource.getConnection()).thenReturn(first, second);
+    when(first.isValid(1)).thenReturn(false);
+
+    TargetWriter.AdvisoryLock lock = writer.tryLock(42L);
+    lock.verify();
+
+    verify(second).prepareStatement("SELECT pg_try_advisory_lock(?)");
+    lock.close();
+  }
+
+  @Test
+  void failsWhenTheLostLockWasTakenByAnotherInstance() throws Exception {
+    Connection first = lockConnection(true);
+    Connection second = lockConnection(false);
+    when(dataSource.getConnection()).thenReturn(first, second);
+    when(first.isValid(1)).thenReturn(false);
+
+    TargetWriter.AdvisoryLock lock = writer.tryLock(42L);
+
+    assertThatThrownBy(lock::verify)
+      .isInstanceOf(MigrationConflictException.class)
+      .hasMessageContaining("held by another instance");
+  }
+
+  private Connection lockConnection(boolean acquired) throws SQLException {
+    Connection connection = mock(Connection.class);
+    PreparedStatement statement = mock(PreparedStatement.class);
+    ResultSet resultSet = mock(ResultSet.class);
+    when(connection.prepareStatement(anyString())).thenReturn(statement);
+    when(statement.executeQuery()).thenReturn(resultSet);
+    when(resultSet.next()).thenReturn(true);
+    when(resultSet.getBoolean(1)).thenReturn(acquired);
+
+    return connection;
   }
 }

@@ -102,7 +102,9 @@ public class BargeMigrationProperties implements InitializingBean {
 
   /**
    * Compute a full-table SHA-256 multiset checksum on both sides. This catches value changes,
-   * missing/duplicated rows and cases that aggregates cannot distinguish.
+   * missing/duplicated rows and cases that aggregates cannot distinguish. The check performs a
+   * full scan of both the source and the target, so it can roughly double validation time on very
+   * large tables.
    */
   private boolean validateChecksums = true;
 
@@ -764,7 +766,12 @@ public class BargeMigrationProperties implements InitializingBean {
   /** Cross-instance migration lock. */
   public static class Lock {
 
-    /** Use a PostgreSQL advisory lock to allow only one migration at a time. */
+    /**
+     * Use a PostgreSQL session-level advisory lock to allow only one migration at a time. The lock
+     * requires a dedicated session: it is incompatible with pgbouncer transaction pooling, where
+     * the backend session can change between transactions. Use session pooling or a direct target
+     * connection when the lock is enabled.
+     */
     private boolean enabled = true;
 
     /** Advisory lock key. Must be identical on every application instance. */

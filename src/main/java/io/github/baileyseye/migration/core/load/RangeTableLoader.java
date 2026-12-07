@@ -11,6 +11,7 @@ import io.github.baileyseye.migration.job.MigrationJobState;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -61,6 +62,7 @@ public class RangeTableLoader {
    * Loads a table and returns the number of rows written.
    *
    * @param baseRows rows already loaded across previous tables, used for progress reporting
+   * @param lock advisory lock checked before every range page; {@code null} disables the check
    */
   public long load(
     String jobId,
@@ -71,11 +73,12 @@ public class RangeTableLoader {
     ChunkRetryExecutor retryExecutor,
     TransactionTemplate transactionTemplate,
     MigrationJobState state,
-    MigrationAuditRepository auditRepository) {
-    long sourceMin = reader.minKey(plan.sourceTable(), plan.sourceKeyColumn());
-    long sourceMax = reader.maxKey(plan.sourceTable(), plan.sourceKeyColumn());
+    MigrationAuditRepository auditRepository,
+    TargetWriter.AdvisoryLock lock) {
+    OptionalLong sourceMin = reader.minKey(plan.sourceTable(), plan.sourceKeyColumn());
+    OptionalLong sourceMax = reader.maxKey(plan.sourceTable(), plan.sourceKeyColumn());
 
-    if (sourceMin == Long.MIN_VALUE && sourceMax == Long.MIN_VALUE) {
+    if (sourceMin.isEmpty() || sourceMax.isEmpty()) {
       log.info("Range load {}: source table is empty", plan.targetTable());
 
       return 0;
@@ -83,7 +86,7 @@ public class RangeTableLoader {
 
     int workers = Math.max(properties.getRangeParallelism(), 1);
     warnAboutSharedPool(workers);
-    List<Range> ranges = RangeSplitter.split(sourceMin, sourceMax, workers);
+    List<Range> ranges = RangeSplitter.split(sourceMin.getAsLong(), sourceMax.getAsLong(), workers);
 
     if (ranges.isEmpty()) {
       return 0;
@@ -99,12 +102,12 @@ public class RangeTableLoader {
     List<Future<?>> futures = new ArrayList<>();
 
     log.info("Range load {}: ranges={}, source={}..{}", plan.targetTable(), ranges.size(),
-      sourceMin, sourceMax);
+      sourceMin.getAsLong(), sourceMax.getAsLong());
 
     for (Range range : ranges) {
       futures.add(executor.submit(() -> {
         loadRange(jobId, plan, baseRows, range, reader, writer, retryExecutor,
-          transactionTemplate, state, auditRepository, totalRows, lastKey,
+          transactionTemplate, state, auditRepository, lock, totalRows, lastKey,
           failure, stopping, lastProgress);
 
         return null;
@@ -189,6 +192,7 @@ public class RangeTableLoader {
     TransactionTemplate transactionTemplate,
     MigrationJobState state,
     MigrationAuditRepository auditRepository,
+    TargetWriter.AdvisoryLock lock,
     AtomicLong totalRows,
     AtomicLong lastKey,
     AtomicReference<Throwable> failure,
@@ -196,14 +200,15 @@ public class RangeTableLoader {
     AtomicLong lastProgress) {
     long after = properties.isResumeEnabled()
       ? writer.maxKeyBetween(plan.targetTable(), plan.targetKeyColumn(), range.from(), range.to())
+        .orElseGet(() -> before(range.from()))
       : before(range.from());
-
-    if (after == Long.MIN_VALUE) {
-      after = before(range.from());
-    }
 
     try {
       while (!stopping.get() && failure.get() == null) {
+        if (lock != null) {
+          lock.verify();
+        }
+
         state.checkCancelled();
 
         long pageAfter = after;

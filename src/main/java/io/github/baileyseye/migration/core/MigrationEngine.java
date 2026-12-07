@@ -23,6 +23,7 @@ import io.github.baileyseye.migration.job.MigrationJobState;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -87,6 +88,7 @@ public class MigrationEngine {
     boolean postLoadApplied = false;
 
     try {
+      verifyLock(lock);
       OracleSourceGuard.Snapshot snapshot = sourceGuard.capture();
       state.phase("PLANNING");
       List<TablePlan> plans = planner.buildPlans(requestedTable);
@@ -113,9 +115,10 @@ public class MigrationEngine {
       List<TableReport> tableReports = new ArrayList<>(plans.size());
 
       for (TablePlan plan : plans) {
+        verifyLock(lock);
         state.checkCancelled();
         state.phase("LOADING");
-        tableReports.add(loadTable(jobId, plan, state, totalRows));
+        tableReports.add(loadTable(jobId, plan, state, totalRows, lock));
         targetWriter.restartSequences(plan.targetTable());
 
         if (properties.isAnalyzeAfterLoad()) {
@@ -130,6 +133,7 @@ public class MigrationEngine {
       state.phase("POST_LOAD_SQL");
       sqlScriptRunner.runPostLoad(properties.getPostLoadSql());
       postLoadApplied = hasText(properties.getPostLoadSql());
+      verifyLock(lock);
 
       boolean validated = validate(plans, state);
       vacuum(plans, state);
@@ -194,13 +198,14 @@ public class MigrationEngine {
     String jobId,
     TablePlan plan,
     MigrationJobState state,
-    AtomicLong totalRows) {
+    AtomicLong totalRows,
+    TargetWriter.AdvisoryLock lock) {
     long started = System.currentTimeMillis();
 
     if (plan.keyset() && properties.getRangeParallelism() > 1) {
       if (rowReader instanceof RangeRowReader rangeReader && targetWriter.supportsRangeResume()) {
         long loaded = rangeTableLoader.load(jobId, plan, totalRows.get(), rangeReader,
-          targetWriter, retryExecutor, targetTransactionTemplate, state, auditRepository);
+          targetWriter, retryExecutor, targetTransactionTemplate, state, auditRepository, lock);
         totalRows.addAndGet(loaded);
         long duration = System.currentTimeMillis() - started;
         log.info("Table {} loaded: {} rows in {} ms ({} ranges)", plan.targetTable(), loaded,
@@ -218,8 +223,8 @@ public class MigrationEngine {
     Long afterKey = null;
 
     if (plan.keyset() && properties.isResumeEnabled()) {
-      long max = targetWriter.maxKey(plan.targetTable(), plan.targetKeyColumn());
-      afterKey = max == Long.MIN_VALUE ? null : max;
+      OptionalLong max = targetWriter.maxKey(plan.targetTable(), plan.targetKeyColumn());
+      afterKey = max.isPresent() ? max.getAsLong() : null;
 
       if (afterKey != null) {
         log.info("Resuming table {} after key {}", plan.targetTable(), afterKey);
@@ -237,6 +242,7 @@ public class MigrationEngine {
       afterKey,
       properties.getChunkSize(),
       chunk -> {
+        verifyLock(lock);
         state.checkCancelled();
         Long written = retryExecutor.execute("chunk of " + plan.targetTable(), () ->
           targetTransactionTemplate.execute(status -> targetWriter.write(plan, chunk.rows())));
@@ -344,6 +350,12 @@ public class MigrationEngine {
         throw new MigrationConfigurationException("vacuum-after-load=true is not supported by "
           + "the configured TargetWriter; disable it or use PostgresTargetWriter", exception);
       }
+    }
+  }
+
+  private void verifyLock(TargetWriter.AdvisoryLock lock) {
+    if (lock != null) {
+      lock.verify();
     }
   }
 

@@ -29,6 +29,8 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import javax.sql.DataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -70,6 +72,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnableConfigurationProperties(BargeMigrationProperties.class)
 @ImportRuntimeHints(BargeMigrationRuntimeHints.class)
 public class BargeMigrationAutoConfiguration {
+
+  private static final Logger log = LoggerFactory.getLogger(BargeMigrationAutoConfiguration.class);
+  private static final int JOB_QUEUE_CAPACITY = 100;
 
   /**
    * Oracle source DataSource. It is deliberately not {@code @Primary}.
@@ -311,7 +316,7 @@ public class BargeMigrationAutoConfiguration {
     ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
     executor.setCorePoolSize(workers);
     executor.setMaxPoolSize(workers);
-    executor.setQueueCapacity(100);
+    executor.setQueueCapacity(JOB_QUEUE_CAPACITY);
     executor.setThreadNamePrefix("barge-migration-");
     executor.setWaitForTasksToCompleteOnShutdown(true);
     executor.setAwaitTerminationSeconds(Math.max(properties.getShutdownTimeoutSeconds(), 0));
@@ -389,6 +394,10 @@ public class BargeMigrationAutoConfiguration {
     try {
       return builder.build();
     } catch (RuntimeException exception) {
+      log.warn("Unable to create a pooled DataSource; falling back to DriverManagerDataSource. "
+        + "Every chunk will open a new physical connection. Add a connection pool such as "
+        + "HikariCP (spring-boot-starter-jdbc) or set an explicit datasource-bean-name.", exception);
+
       DriverManagerDataSource fallback = new DriverManagerDataSource();
       fallback.setUrl(url);
       fallback.setUsername(username);

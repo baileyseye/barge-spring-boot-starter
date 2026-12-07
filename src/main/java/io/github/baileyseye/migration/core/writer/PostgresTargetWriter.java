@@ -10,6 +10,7 @@ import io.github.baileyseye.migration.core.model.ColumnMetadata;
 import io.github.baileyseye.migration.core.model.ColumnPlan;
 import io.github.baileyseye.migration.core.model.PrimaryKeyMetadata;
 import io.github.baileyseye.migration.core.model.TablePlan;
+import io.github.baileyseye.migration.core.util.ReflectionMethods;
 import java.io.IOException;
 import java.io.Reader;
 import java.lang.reflect.InvocationTargetException;
@@ -18,16 +19,23 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -40,12 +48,16 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  */
 public class PostgresTargetWriter implements TargetWriter {
 
+  private static final Logger log = LoggerFactory.getLogger(PostgresTargetWriter.class);
   private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
+  private static final String PG_CONNECTION_CLASS = "org.postgresql.PGConnection";
+  private static final long LOCK_VERIFY_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(5);
 
   private final DataSource dataSource;
   private final JdbcTemplate jdbcTemplate;
   private final BargeMigrationProperties properties;
   private final CopyValueFormatter formatter;
+  private final Map<String, String> resolvedTables = new ConcurrentHashMap<>();
 
   public PostgresTargetWriter(
     DataSource dataSource,
@@ -61,7 +73,7 @@ public class PostgresTargetWriter implements TargetWriter {
   @Override
   public List<String> listTables() {
     try (Connection connection = dataSource.getConnection()) {
-      return JdbcTableMetadataReader.readTableNames(connection, currentSchema(connection), "%");
+      return loadTableNames(connection);
     } catch (SQLException exception) {
       throw new TargetAccessException("Unable to list PostgreSQL tables", exception);
     }
@@ -118,14 +130,14 @@ public class PostgresTargetWriter implements TargetWriter {
   }
 
   @Override
-  public long maxKey(String table, String column) {
+  public OptionalLong maxKey(String table, String column) {
     String columnName = identifier(column);
 
     try {
       Long max = jdbcTemplate.queryForObject(
         "SELECT MAX(" + quote(columnName) + ") FROM " + qualifiedTable(table), Long.class);
 
-      return max == null ? Long.MIN_VALUE : max;
+      return max == null ? OptionalLong.empty() : OptionalLong.of(max);
     } catch (DataAccessException exception) {
       throw new TargetAccessException("Unable to read MAX(" + column + ") from table '" + table + "'", exception);
     }
@@ -137,7 +149,7 @@ public class PostgresTargetWriter implements TargetWriter {
   }
 
   @Override
-  public long maxKeyBetween(String table, String column, long from, long to) {
+  public OptionalLong maxKeyBetween(String table, String column, long from, long to) {
     String columnName = identifier(column);
 
     try {
@@ -146,7 +158,7 @@ public class PostgresTargetWriter implements TargetWriter {
           + " WHERE " + quote(columnName) + " BETWEEN ? AND ?",
         Long.class, from, to);
 
-      return max == null ? Long.MIN_VALUE : max;
+      return max == null ? OptionalLong.empty() : OptionalLong.of(max);
     } catch (DataAccessException exception) {
       throw new TargetAccessException("Unable to read MAX(" + column + ") from table '" + table
         + "' inside a range", exception);
@@ -268,8 +280,8 @@ public class PostgresTargetWriter implements TargetWriter {
       schemaFilter, table.toLowerCase(Locale.ROOT));
 
     for (SequenceColumn column : columns) {
-      long max = maxKey(table, column.columnName());
-      long next = max == Long.MIN_VALUE ? 1 : max + 1;
+      OptionalLong max = maxKey(table, column.columnName());
+      long next = max.isPresent() ? max.getAsLong() + 1 : 1;
 
       if (column.identity()) {
         jdbcTemplate.execute("ALTER TABLE " + qualifiedTable(table)
@@ -304,24 +316,26 @@ public class PostgresTargetWriter implements TargetWriter {
       connection = dataSource.getConnection();
       connection.setAutoCommit(true);
 
-      try (PreparedStatement statement = connection.prepareStatement("SELECT pg_try_advisory_lock(?)")) {
-        statement.setLong(1, key);
+      if (!tryAcquire(connection, key)) {
+        closeQuietly(connection);
 
-        try (ResultSet resultSet = statement.executeQuery()) {
-          if (!resultSet.next() || !resultSet.getBoolean(1)) {
-            connection.close();
-
-            return null;
-          }
-        }
+        return null;
       }
 
-      Connection lockedConnection = connection;
-
-      return () -> unlock(lockedConnection, key);
+      return new PostgresAdvisoryLock(key, connection);
     } catch (SQLException exception) {
       closeQuietly(connection);
       throw new TargetAccessException("Unable to acquire a PostgreSQL advisory lock", exception);
+    }
+  }
+
+  private boolean tryAcquire(Connection connection, long key) throws SQLException {
+    try (PreparedStatement statement = connection.prepareStatement("SELECT pg_try_advisory_lock(?)")) {
+      statement.setLong(1, key);
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        return resultSet.next() && resultSet.getBoolean(1);
+      }
     }
   }
 
@@ -338,6 +352,87 @@ public class PostgresTargetWriter implements TargetWriter {
     }
   }
 
+  /**
+   * Session-level advisory lock with a liveness check. If the dedicated connection dies, the lock
+   * disappears; {@link #verify()} notices that, reconnects and tries to acquire the same key again.
+   * When another instance already took the lock, the migration is aborted instead of continuing
+   * without cross-instance protection.
+   */
+  private final class PostgresAdvisoryLock implements AdvisoryLock {
+
+    private final long key;
+    private Connection connection;
+    private long lastVerifiedNanos;
+    private boolean closed;
+
+    private PostgresAdvisoryLock(long key, Connection connection) {
+      this.key = key;
+      this.connection = connection;
+      this.lastVerifiedNanos = System.nanoTime() - LOCK_VERIFY_INTERVAL_NANOS;
+    }
+
+    @Override
+    public synchronized void verify() {
+      if (closed) {
+        throw new MigrationConflictException("The PostgreSQL advisory lock is already released");
+      }
+
+      long now = System.nanoTime();
+
+      if (now - lastVerifiedNanos < LOCK_VERIFY_INTERVAL_NANOS) {
+        return;
+      }
+
+      lastVerifiedNanos = now;
+
+      try {
+        if (connection != null && connection.isValid(1)) {
+          return;
+        }
+      } catch (SQLException exception) {
+        log.debug("Advisory-lock connection is no longer valid; reconnecting", exception);
+      }
+
+      reconnect();
+    }
+
+    @Override
+    public synchronized void close() {
+      if (closed) {
+        return;
+      }
+
+      closed = true;
+      unlock(connection, key);
+      connection = null;
+    }
+
+    private void reconnect() {
+      // Try to release the lock explicitly before returning the connection to the pool; a pooled
+      // physical session can outlive the lease and would otherwise keep the advisory lock.
+      unlock(connection, key);
+      connection = null;
+      Connection candidate = null;
+
+      try {
+        candidate = dataSource.getConnection();
+        candidate.setAutoCommit(true);
+
+        if (!tryAcquire(candidate, key)) {
+          closeQuietly(candidate);
+          throw new MigrationConflictException("The PostgreSQL advisory lock was lost and is now "
+            + "held by another instance; the migration is aborted");
+        }
+
+        connection = candidate;
+      } catch (SQLException exception) {
+        closeQuietly(candidate);
+        throw new TargetAccessException(
+          "Unable to re-acquire the PostgreSQL advisory lock", exception);
+      }
+    }
+  }
+
   private long batchInsert(TablePlan plan, List<Map<String, Object>> rows) {
     String columns = plan.columns().stream()
       .map(column -> quote(column.targetColumn()))
@@ -346,17 +441,30 @@ public class PostgresTargetWriter implements TargetWriter {
       .collect(Collectors.joining(", "));
     String sql = "INSERT INTO " + qualifiedTable(plan.targetTable())
       + " (" + columns + ") VALUES (" + placeholders + ")";
+    Map<String, String> rowKeys = RowKeyResolver.resolve(plan, rows);
 
     try {
-      jdbcTemplate.batchUpdate(sql, rows, Math.max(rows.size(), 1), (statement, row) -> {
-        for (int index = 0; index < plan.columns().size(); index++) {
-          ColumnPlan column = plan.columns().get(index);
-          statement.setObject(index + 1,
-            formatter.toJdbcValue(value(row, column.sourceColumn()), column.targetTypeName()));
+      int[] counts = jdbcTemplate.batchUpdate(sql, new BatchPreparedStatementSetter() {
+
+        @Override
+        public void setValues(PreparedStatement statement, int rowIndex) throws SQLException {
+          Map<String, Object> row = rows.get(rowIndex);
+
+          for (int index = 0; index < plan.columns().size(); index++) {
+            ColumnPlan column = plan.columns().get(index);
+            statement.setObject(index + 1,
+              formatter.toJdbcValue(RowKeyResolver.value(row, rowKeys.get(column.sourceColumn())),
+                column.targetTypeName()));
+          }
+        }
+
+        @Override
+        public int getBatchSize() {
+          return rows.size();
         }
       });
 
-      return rows.size();
+      return insertedRows(counts);
     } catch (DataIntegrityViolationException exception) {
       throw new MigrationConflictException("Insert into '" + plan.targetTable()
         + "' violates a constraint", exception);
@@ -364,6 +472,25 @@ public class PostgresTargetWriter implements TargetWriter {
       throw new TargetAccessException("Unable to insert into PostgreSQL table '"
         + plan.targetTable() + "'", exception);
     }
+  }
+
+  /**
+   * Sums JDBC batch counts instead of assuming {@code rows.size()}. A plain INSERT either inserts
+   * one row or throws; when the driver reports {@link Statement#SUCCESS_NO_INFO} it cannot provide
+   * an exact count, so one successful batch entry is counted as one inserted row.
+   */
+  private long insertedRows(int[] counts) {
+    long inserted = 0;
+
+    for (int count : counts) {
+      if (count == Statement.SUCCESS_NO_INFO) {
+        inserted++;
+      } else if (count > 0) {
+        inserted += count;
+      }
+    }
+
+    return inserted;
   }
 
   private Long copy(TablePlan plan, List<Map<String, Object>> rows) {
@@ -396,11 +523,9 @@ public class PostgresTargetWriter implements TargetWriter {
     String sql,
     TablePlan plan,
     List<Map<String, Object>> rows) throws SQLException {
-    Class<?> pgConnectionType;
+    Class<?> pgConnectionType = PgCopy.CONNECTION_TYPE;
 
-    try {
-      pgConnectionType = Class.forName("org.postgresql.PGConnection");
-    } catch (ClassNotFoundException exception) {
+    if (pgConnectionType == null || PgCopy.COPY_API == null) {
       return null;
     }
 
@@ -413,8 +538,12 @@ public class PostgresTargetWriter implements TargetWriter {
     }
 
     try {
-      Object copyApi = pgConnectionType.getMethod("getCopyAPI").invoke(pgConnection);
-      Method copyIn = copyApi.getClass().getMethod("copyIn", String.class, Reader.class);
+      Object copyApi = PgCopy.COPY_API.invoke(pgConnection);
+      Method copyIn = ReflectionMethods.find(copyApi.getClass(), "copyIn", String.class, Reader.class);
+
+      if (copyIn == null) {
+        throw new SQLException("PostgreSQL COPY API is not available");
+      }
 
       try (CsvCopyReader reader = new CsvCopyReader(plan, rows, formatter)) {
         Object result = copyIn.invoke(copyApi, sql, reader);
@@ -444,32 +573,35 @@ public class PostgresTargetWriter implements TargetWriter {
     }
   }
 
-  private Object value(Map<String, Object> row, String column) {
-    Object direct = row.get(column);
+  private String resolveTable(Connection connection, String table) throws SQLException {
+    String cacheKey = table.toLowerCase(Locale.ROOT);
+    String cached = resolvedTables.get(cacheKey);
 
-    if (direct != null || row.containsKey(column)) {
-      return direct;
+    if (cached != null) {
+      return cached;
     }
 
-    return row.entrySet().stream()
-      .filter(entry -> entry.getKey().equalsIgnoreCase(column))
-      .map(Map.Entry::getValue)
-      .findFirst()
-      .orElse(null);
-  }
-
-  private String resolveTable(Connection connection, String table) throws SQLException {
     String candidate = identifier(table);
-
-    return listTables(connection).stream()
+    String resolved = loadTableNames(connection).stream()
       .filter(name -> name.equalsIgnoreCase(candidate))
       .findFirst()
       .orElseThrow(() -> new TargetAccessException(
         "PostgreSQL target table '" + table + "' does not exist"));
+
+    resolvedTables.putIfAbsent(cacheKey, resolved);
+
+    return resolved;
   }
 
-  private List<String> listTables(Connection connection) throws SQLException {
-    return JdbcTableMetadataReader.readTableNames(connection, currentSchema(connection), "%");
+  private List<String> loadTableNames(Connection connection) throws SQLException {
+    List<String> tables = JdbcTableMetadataReader.readTableNames(
+      connection, currentSchema(connection), "%");
+
+    for (String table : tables) {
+      resolvedTables.putIfAbsent(table.toLowerCase(Locale.ROOT), table);
+    }
+
+    return tables;
   }
 
   private String currentSchema(Connection connection) throws SQLException {
@@ -501,9 +633,16 @@ public class PostgresTargetWriter implements TargetWriter {
     return quote(identifier(schema)) + "." + quote(tableName);
   }
 
+  /**
+   * Accepts only unquoted ASCII identifiers. Quoted names (non-ASCII, leading digits, embedded
+   * spaces) are rejected deliberately: identifiers are interpolated into SQL after quoting, and
+   * this whitelist keeps the generated statements safe. Map such objects to a valid unquoted name
+   * instead.
+   */
   private String identifier(String value) {
     if (value == null || !IDENTIFIER.matcher(value).matches()) {
-      throw new MigrationException("Invalid table or column identifier: " + value);
+      throw new MigrationException("Invalid table or column identifier: " + value
+        + ". Only unquoted identifiers matching [A-Za-z_][A-Za-z0-9_$]* are supported.");
     }
 
     return value;
@@ -522,6 +661,29 @@ public class PostgresTargetWriter implements TargetWriter {
       connection.close();
     } catch (SQLException ignored) {
       // Nothing useful to do here.
+    }
+  }
+
+  /**
+   * Lazily resolved PostgreSQL COPY bridge. The PostgreSQL driver is optional, so the type and
+   * method are looked up reflectively once instead of on every chunk.
+   */
+  private static final class PgCopy {
+
+    private static final Class<?> CONNECTION_TYPE = loadConnectionType();
+    private static final Method COPY_API = CONNECTION_TYPE == null
+      ? null
+      : ReflectionMethods.find(CONNECTION_TYPE, "getCopyAPI");
+
+    private PgCopy() {
+    }
+
+    private static Class<?> loadConnectionType() {
+      try {
+        return Class.forName(PG_CONNECTION_CLASS);
+      } catch (ClassNotFoundException exception) {
+        return null;
+      }
     }
   }
 

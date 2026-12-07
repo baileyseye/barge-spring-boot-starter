@@ -3,6 +3,8 @@ package io.github.baileyseye.migration.core.reader;
 import io.github.baileyseye.migration.config.BargeMigrationProperties;
 import io.github.baileyseye.migration.core.exception.MigrationException;
 import io.github.baileyseye.migration.core.exception.SourceAccessException;
+import io.github.baileyseye.migration.core.util.ReflectionMethods;
+import java.lang.reflect.Method;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -12,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.function.Consumer;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -87,13 +90,13 @@ public class OracleRowReader implements RangeRowReader {
   }
 
   @Override
-  public long minKey(String table, String keyColumn) {
+  public OptionalLong minKey(String table, String keyColumn) {
     String sql = "SELECT MIN(" + quote(keyColumn) + ") FROM " + qualifiedTable(table);
 
     try {
       Long min = jdbcTemplate.queryForObject(sql, Long.class);
 
-      return min == null ? Long.MIN_VALUE : min;
+      return min == null ? OptionalLong.empty() : OptionalLong.of(min);
     } catch (RuntimeException exception) {
       throw new SourceAccessException(
         "Unable to read MIN(" + keyColumn + ") of Oracle table '" + table + "'", exception);
@@ -101,13 +104,13 @@ public class OracleRowReader implements RangeRowReader {
   }
 
   @Override
-  public long maxKey(String table, String keyColumn) {
+  public OptionalLong maxKey(String table, String keyColumn) {
     String sql = "SELECT MAX(" + quote(keyColumn) + ") FROM " + qualifiedTable(table);
 
     try {
       Long max = jdbcTemplate.queryForObject(sql, Long.class);
 
-      return max == null ? Long.MIN_VALUE : max;
+      return max == null ? OptionalLong.empty() : OptionalLong.of(max);
     } catch (RuntimeException exception) {
       throw new SourceAccessException(
         "Unable to read MAX(" + keyColumn + ") of Oracle table '" + table + "'", exception);
@@ -229,8 +232,15 @@ public class OracleRowReader implements RangeRowReader {
   }
 
   private Object invoke(Object value, String methodName, Class<?>[] parameterTypes, Object... arguments) {
+    Method method = ReflectionMethods.find(value.getClass(), methodName, parameterTypes);
+
+    if (method == null) {
+      throw new MigrationException("Unable to normalize Oracle value of type "
+        + value.getClass().getName() + ": method " + methodName + " is not available");
+    }
+
     try {
-      return value.getClass().getMethod(methodName, parameterTypes).invoke(value, arguments);
+      return method.invoke(value, arguments);
     } catch (ReflectiveOperationException exception) {
       Throwable cause = exception.getCause() == null ? exception : exception.getCause();
       throw new MigrationException(
