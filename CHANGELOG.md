@@ -6,10 +6,54 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- Advisory-lock liveness checks between chunks. If the dedicated PostgreSQL connection dies, the
+  writer reconnects and re-acquires the lock; when another instance already owns it, the job fails
+  instead of continuing without cross-instance protection.
+- CI matrix on Java 17, 21 and 25, plus a consumer smoke test that builds `samples/demo-app` against
+  the locally published starter artifact.
+- Unit coverage for advisory-lock re-acquisition, real JDBC batch counts and the full async job
+  queue.
+
 ### Changed
 
+- **Breaking for custom SPIs:** `TargetWriter.maxKey`/`maxKeyBetween` and
+  `RangeRowReader.minKey`/`maxKey` return `OptionalLong` instead of using `Long.MIN_VALUE` as an
+  empty sentinel. `AdvisoryLock` gained a default no-op `verify()` method, so existing custom lock
+  implementations remain source-compatible.
+- Checksum sums are now masked to exactly 256 bits, matching the documented multiset-hash
+  construction.
+- Reflective Oracle/PostgreSQL method lookups are cached instead of resolved for every value or
+  chunk.
+- Row keys are resolved once per chunk for COPY and batch writes, keeping the case-insensitive
+  fallback out of the per-row hot path.
+- Resolved target table names are cached for the lifetime of the writer instead of rescanning the
+  PostgreSQL catalog on every metadata call.
+- A full async job queue now fails with a clear `MigrationConflictException`; the rejected attempt is
+  still recorded in the audit table.
 - The release workflow creates a GitHub Release for every `v*` tag from the matching section of this
   file, in addition to the Central Portal upload (generated notes are the fallback).
+- Version references and the sample consumer point to 0.3.0.
+
+### Fixed
+
+- The `DriverManagerDataSource` fallback now logs a warning with the underlying cause instead of
+  silently switching to an unpooled DataSource.
+- The JDBC batch fallback returns the update counts reported by the driver (counting
+  `SUCCESS_NO_INFO` as one row) instead of assuming the chunk size.
+- The checksum javadoc no longer claims a 256-bit sum while computing an unbounded
+  `BigInteger` addition.
+
+### Documentation
+
+- Added pgbouncer transaction-pooling and Kubernetes notes for the session-level advisory lock.
+- Documented the two full scans implied by `validate-checksums=true` and the fact that the additive
+  multiset hash detects accidental corruption, not a malicious writer.
+- Documented Oracle `DATE` → PostgreSQL `date` precision loss and the unquoted-identifier
+  restriction.
 
 ## [0.2.0] - 2026-12-07
 

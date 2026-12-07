@@ -32,7 +32,7 @@ PostgreSQL tables by name, streams rows in chunks, writes them with `COPY`, vali
 statistics and records every job in the `migration_job` audit table.
 
 ```
-io.github.baileyseye:barge-spring-boot-starter:0.2.0
+io.github.baileyseye:barge-spring-boot-starter:0.3.0
 ```
 
 ## Features
@@ -72,6 +72,10 @@ The built-in reader supports the Oracle types listed above. Values are compared 
 - `RAW` and `BLOB` are compared as bytes; `CLOB` is compared as UTF-8 text.
 - `TIMESTAMP WITH TIME ZONE` is compared as an instant, independent of the JDBC session time zone.
 - `INTERVAL DAY TO SECOND` and `INTERVAL YEAR TO MONTH` are compared by normalized duration/period.
+- An Oracle `DATE` mapped to a PostgreSQL `date` is loaded and compared at date precision. Oracle
+  `DATE` also carries a time component, so map it to `timestamp` (for example with a column type
+  override or a custom mapper) when the time must be preserved; the checksum then compares the full
+  timestamp.
 
 The following Oracle types are rejected during planning rather than failing in the middle of a
 load:
@@ -91,7 +95,7 @@ load:
 Gradle:
 
 ```kotlin
-implementation("io.github.baileyseye:barge-spring-boot-starter:0.2.0")
+implementation("io.github.baileyseye:barge-spring-boot-starter:0.3.0")
 ```
 
 Maven:
@@ -100,7 +104,7 @@ Maven:
 <dependency>
   <groupId>io.github.baileyseye</groupId>
   <artifactId>barge-spring-boot-starter</artifactId>
-  <version>0.2.0</version>
+  <version>0.3.0</version>
 </dependency>
 ```
 
@@ -208,7 +212,18 @@ barge:
 ```
 
 Migration runs asynchronously after `ApplicationReadyEvent`, so application startup is not blocked.
-A PostgreSQL session-level advisory lock guarantees that only one instance migrates at a time.
+A PostgreSQL session-level advisory lock guarantees that only one instance migrates at a time. The
+lock is held on a dedicated connection; between chunks the starter verifies that the connection is
+still alive and, if the lock was lost, reconnects and re-acquires the same key. When another
+instance took the lock in the meantime, the job fails instead of continuing without cross-instance
+protection.
+
+The session-level lock is incompatible with pgbouncer transaction pooling (and similar
+transaction-level poolers): the backend session can change between transactions, so the lock may
+disappear while the migration continues. For pgbouncer use session pooling or a direct target
+connection for the migration, or disable `lock.enabled` and enforce single-instance execution
+externally. This matters for Kubernetes deployments, where a pod restart is the usual failure
+recovery path.
 
 ### 3. Custom REST in the host application
 
@@ -265,7 +280,7 @@ All properties are under `barge.migration`.
 | `resume-enabled` | `false` | Continue from `MAX(primary key)` |
 | `range-parallelism` | `1` | Parallel key ranges per table; `1` keeps a single stream |
 | `validate-after-load` | `true` | Compare source and target aggregates |
-| `validate-checksums` | `true` | Compare full-table SHA-256 multiset checksums |
+| `validate-checksums` | `true` | Compare full-table SHA-256 multiset checksums (full scan of both sides) |
 | `validate-sequences` | `true` | Verify identity/sequence `last_value >= MAX(column)` |
 | `fail-on-validation-mismatch` | `true` | Fail the job when validation differs |
 | `analyze-after-load` | `true` | Run `ANALYZE` on every loaded table |
@@ -298,7 +313,7 @@ All properties are under `barge.migration`.
 | `run-on-startup.table` | — | Restrict startup job to one table |
 | `run-on-startup.exit-after-completion` | `false` | Run synchronously, close the context and `System.exit(0/1)` |
 | `bootstrap.enabled` | `true` | Create the audit table on startup |
-| `lock.enabled` | `true` | PostgreSQL advisory migration lock |
+| `lock.enabled` | `true` | PostgreSQL session-level advisory migration lock (requires session pooling or a direct connection) |
 | `lock.key` | `7346287123456789` | Advisory lock key, identical on all instances |
 
 If `source.url` is empty the application fails with a clear configuration error instead of silently
@@ -404,6 +419,11 @@ barge:
   column, or when two source tables map to the same target table.
 - A `table-mapping` or `column-mapping` key for a source table that does not exist logs a warning;
   keys for excluded tables are not applied.
+- Target table and column names must match the unquoted SQL identifier pattern
+  `[A-Za-z_][A-Za-z0-9_$]*`. Quoted identifiers with non-ASCII characters, a leading digit or
+  embedded spaces are rejected deliberately: every identifier is interpolated into generated SQL,
+  and the whitelist keeps that path injection-safe. Map such objects to a valid unquoted name
+  instead.
 
 ## Parallel range loading
 
@@ -452,7 +472,16 @@ disable the check; checksum validation is independent and can stay enabled.
 
 - Target tables must be empty unless `truncate-before-load` or `resume-enabled` is set.
 - Rows are inserted; `COPY` is used when PostgreSQL JDBC is present, and the number of copied rows is
-  compared with the chunk size.
+  compared with the chunk size. Without the PostgreSQL driver the writer falls back to JDBC batch
+  inserts and verifies the real update counts returned by the driver.
+- Without a connection pool on the classpath, the starter logs a warning and falls back to
+  `DriverManagerDataSource`; every chunk then opens a new physical connection. Add
+  `spring-boot-starter-jdbc` or another pooled `DataSource` in production.
+- Checksum validation reads the full source and target tables. With `validate-checksums=true`
+  (default), plan for roughly twice the read I/O of the load; disable it when aggregate validation
+  is sufficient. The additive multiset hash detects accidental corruption, not a malicious writer.
+- `runAsync` submits to a bounded queue (100 jobs). When it is full, the call fails with a
+  `MigrationConflictException` and the rejected attempt is recorded in the audit table.
 - Identity/sequence values are moved past `MAX(id)` after the load and verified by default.
 - `resume-enabled=true` continues from `MAX(primary key)`; tables without a single numeric primary
   key must be empty.
@@ -601,7 +630,8 @@ called out explicitly. The jar declares `Automatic-Module-Name: io.github.bailey
 
 | Spring Boot | Starter | Status |
 |---|---|---|
-| 4.2.x | 0.2.x | Supported. Built and tested with 4.2.0 / Spring Framework 7.1.0. |
+| 4.2.x | 0.3.x | Supported. Built and tested with 4.2.0 / Spring Framework 7.1.0. |
+| 4.2.x | 0.2.x | Previous release. Same Boot 4.2 baseline; upgrade to 0.3.x for the hardening fixes. |
 | 3.5.x and earlier | 0.1.x | Legacy line. Public OSS security fixes for Spring 6.2/Boot 3.5 ended, so 0.1.x keeps the known Spring and Actuator CVEs. |
 
 Boot 4.0/4.1 are not covered by CI. The published POM declares 4.2.0, so use the 4.2.x line.
@@ -609,6 +639,11 @@ Boot 4.0/4.1 are not covered by CI. The published POM declares 4.2.0, so use the
 0.2.0 is a breaking change: Boot 4 moved `DataSourceAutoConfiguration`/`DataSourceBuilder` to
 `spring-boot-jdbc` and the Actuator health API to `spring-boot-health`. The starter follows the new
 packages; applications on Boot 3.5 must stay on 0.1.x and plan an upgrade.
+
+0.3.0 changes the key lookups on the `TargetWriter` and `RangeRowReader` SPIs from a
+`Long.MIN_VALUE` sentinel to `OptionalLong`, and adds a default `AdvisoryLock.verify()` method.
+Custom implementations need to return `OptionalLong.empty()` for an empty table or range; the
+default `verify()` keeps existing lock implementations source-compatible.
 
 The published POM declares explicit versions for its four API dependencies (Spring Boot
 autoconfigure 4.2.0, Spring Boot JDBC 4.2.0, Spring JDBC 7.1.0, SLF4J 2.0.20) and for the optional

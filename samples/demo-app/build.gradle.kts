@@ -19,7 +19,7 @@ repositories {
 
 dependencies {
   implementation(platform("org.springframework.boot:spring-boot-dependencies:4.2.0"))
-  implementation("io.github.baileyseye:barge-spring-boot-starter:0.2.0-SNAPSHOT")
+  implementation("io.github.baileyseye:barge-spring-boot-starter:0.3.0-SNAPSHOT")
   implementation("org.springframework.boot:spring-boot-starter-jdbc")
 
   // Oracle licensing: the starter never pulls the Oracle driver transitively.
