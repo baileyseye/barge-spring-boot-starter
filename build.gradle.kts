@@ -60,19 +60,19 @@ dependencies {
 
   // Optional integrations. They are declared as <optional>true</optional> in the published POM.
   compileOnly(libs.spring.boot.health)
-  compileOnly("io.micrometer:micrometer-core")
-  compileOnly("com.oracle.database.jdbc:ojdbc11")
+  compileOnly(libs.micrometer.core)
+  compileOnly(libs.ojdbc11)
   compileOnly(libs.postgresql)
 
   testImplementation("org.springframework.boot:spring-boot-starter-jdbc")
   testImplementation("org.springframework.boot:spring-boot-starter-test")
   testImplementation(libs.spring.boot.health)
-  testImplementation("io.micrometer:micrometer-core")
+  testImplementation(libs.micrometer.core)
   testImplementation("org.assertj:assertj-core")
   testImplementation("org.testcontainers:testcontainers-junit-jupiter:2.0.5")
   testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
   testImplementation("org.testcontainers:testcontainers-oracle-xe:2.0.5")
-  testRuntimeOnly("com.oracle.database.jdbc:ojdbc11")
+  testRuntimeOnly(libs.ojdbc11)
   testRuntimeOnly(libs.postgresql)
   testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
@@ -169,20 +169,21 @@ publishing {
           val dependencies = existing?.firstOrNull() as? groovy.util.Node
             ?: root.appendNode("dependencies")
 
-          // Optional integrations are not part of the runtime contract, so their versions are
-          // resolved by the consumer's own Spring Boot BOM.
-          fun optional(groupId: String, artifactId: String) {
+          // Optional integrations are not part of the runtime contract, but Maven Central still
+          // requires a version for every dependency, including optional ones.
+          fun optional(groupId: String, artifactId: String, version: String) {
             val dependency = dependencies.appendNode("dependency")
             dependency.appendNode("groupId", groupId)
             dependency.appendNode("artifactId", artifactId)
+            dependency.appendNode("version", version)
             dependency.appendNode("scope", "provided")
             dependency.appendNode("optional", "true")
           }
 
-          optional("com.oracle.database.jdbc", "ojdbc11")
-          optional("org.postgresql", "postgresql")
-          optional("org.springframework.boot", "spring-boot-health")
-          optional("io.micrometer", "micrometer-core")
+          optional("com.oracle.database.jdbc", "ojdbc11", libs.versions.oracle.jdbc.get())
+          optional("org.postgresql", "postgresql", libs.versions.postgresql.get())
+          optional("org.springframework.boot", "spring-boot-health", libs.versions.spring.boot.get())
+          optional("io.micrometer", "micrometer-core", libs.versions.micrometer.get())
         }
       }
     }
@@ -225,12 +226,20 @@ val verifyPublishedMetadata = tasks.register("verifyPublishedMetadata") {
     check(!pom.contains("<dependencyManagement>")) {
       "The published POM must not import spring-boot-dependencies; use explicit versions instead."
     }
-    listOf("spring-boot-autoconfigure", "spring-boot-jdbc", "spring-jdbc", "slf4j-api")
-      .forEach { artifact ->
-        check(Regex("<artifactId>$artifact</artifactId>\\s*<version>[^<]+</version>").containsMatchIn(pom)) {
-          "$artifact must have an explicit version in the published POM."
-        }
+    listOf(
+      "spring-boot-autoconfigure",
+      "spring-boot-jdbc",
+      "spring-jdbc",
+      "slf4j-api",
+      "ojdbc11",
+      "postgresql",
+      "spring-boot-health",
+      "micrometer-core",
+    ).forEach { artifact ->
+      check(Regex("<artifactId>$artifact</artifactId>\\s*<version>[^<]+</version>").containsMatchIn(pom)) {
+        "$artifact must have an explicit version in the published POM."
       }
+    }
 
     val module = moduleFile.get().asFile.readText()
     check(!Regex("\"org.gradle.category\"\\s*:\\s*\"platform\"").containsMatchIn(module)) {

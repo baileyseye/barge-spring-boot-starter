@@ -611,10 +611,11 @@ Boot 4.0/4.1 are not covered by CI. The published POM declares 4.2.0, so use the
 packages; applications on Boot 3.5 must stay on 0.1.x and plan an upgrade.
 
 The published POM declares explicit versions for its four API dependencies (Spring Boot
-autoconfigure 4.2.0, Spring Boot JDBC 4.2.0, Spring JDBC 7.1.0, SLF4J 2.0.20) and does **not**
-import `spring-boot-dependencies`. A starter must not constrain the consumer's whole Boot dependency
-graph; use your application's own Spring Boot BOM and let normal dependency resolution pick the
-highest version. The same applies to the optional dependencies: they stay `provided`/`optional`
+autoconfigure 4.2.0, Spring Boot JDBC 4.2.0, Spring JDBC 7.1.0, SLF4J 2.0.20) and for the optional
+integrations (ojdbc11 23.26.4.0.0, PostgreSQL 42.7.15, Spring Boot Health 4.2.0, Micrometer
+1.18.0). It does **not** import `spring-boot-dependencies`. A starter must not constrain the
+consumer's whole Boot dependency graph; use your application's own Spring Boot BOM and let normal
+dependency resolution pick the highest version. The optional integrations stay `provided`/`optional`
 in the POM and are never pulled transitively.
 
 ## Build and publish

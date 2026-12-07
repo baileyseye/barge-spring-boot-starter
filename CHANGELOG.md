@@ -47,6 +47,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Maven Central validation now accepts the POM: optional dependencies (`ojdbc11`, `postgresql`,
+  `spring-boot-health`, `micrometer-core`) publish explicit versions instead of relying on the
+  removed Spring Boot BOM.
 - Source-only columns no longer fail the whole job; they are skipped unless an explicit
   `column-mapping` points to a missing target column.
 - Two source columns mapping to the same target column are rejected with a clear error.

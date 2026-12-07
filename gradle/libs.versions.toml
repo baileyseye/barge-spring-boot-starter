@@ -3,6 +3,8 @@ spring-boot = "4.2.0"
 spring-framework = "7.1.0"
 slf4j = "2.0.20"
 postgresql = "42.7.15"
+oracle-jdbc = "23.26.4.0.0"
+micrometer = "1.18.0"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -12,3 +14,5 @@ spring-boot-health = { module = "org.springframework.boot:spring-boot-health", v
 spring-jdbc = { module = "org.springframework:spring-jdbc", version.ref = "spring-framework" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
+ojdbc11 = { module = "com.oracle.database.jdbc:ojdbc11", version.ref = "oracle-jdbc" }
+micrometer-core = { module = "io.micrometer:micrometer-core", version.ref = "micrometer" }
