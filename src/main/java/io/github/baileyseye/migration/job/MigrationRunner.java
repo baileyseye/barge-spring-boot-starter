@@ -145,10 +145,12 @@ public class MigrationRunner {
       return state.getJobId();
     } catch (RejectedExecutionException exception) {
       jobs.remove(state.getJobId());
-      auditRepository.fail(state.getJobId(), "Migration executor queue is full");
-      state.fail(exception);
-      throw new MigrationConflictException("Migration executor queue is full; retry the job later "
-        + "when running jobs have finished", exception);
+      MigrationConflictException conflict = new MigrationConflictException(
+        "Migration executor queue is full; retry the job later when running jobs have finished",
+        exception);
+      auditRepository.fail(state.getJobId(), conflict.getMessage());
+      state.fail(conflict);
+      throw conflict;
     } catch (RuntimeException exception) {
       jobs.remove(state.getJobId());
       auditRepository.fail(state.getJobId(), exception.getMessage());

@@ -116,6 +116,8 @@ class PostgresTargetWriterTest {
     assertThatThrownBy(lock::verify)
       .isInstanceOf(MigrationConflictException.class)
       .hasMessageContaining("held by another instance");
+
+    lock.close();
   }
 
   private Connection lockConnection(boolean acquired) throws SQLException {

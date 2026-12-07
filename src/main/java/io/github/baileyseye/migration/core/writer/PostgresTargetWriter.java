@@ -73,6 +73,9 @@ public class PostgresTargetWriter implements TargetWriter {
   @Override
   public List<String> listTables() {
     try (Connection connection = dataSource.getConnection()) {
+      // The writer bean can outlive one migration; refresh the name cache per planning call.
+      resolvedTables.clear();
+
       return loadTableNames(connection);
     } catch (SQLException exception) {
       throw new TargetAccessException("Unable to list PostgreSQL tables", exception);
@@ -340,6 +343,10 @@ public class PostgresTargetWriter implements TargetWriter {
   }
 
   private void unlock(Connection connection, long key) {
+    if (connection == null) {
+      return;
+    }
+
     try {
       try (PreparedStatement statement = connection.prepareStatement("SELECT pg_advisory_unlock(?)")) {
         statement.setLong(1, key);

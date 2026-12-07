@@ -24,7 +24,7 @@ public interface TargetWriter {
   boolean isEmpty(String table);
 
   /**
-   * Returns the maximum key in the table, or empty when the table has no rows.
+   * Returns the maximum key in the table, or empty when the table has no non-null keys.
    */
   OptionalLong maxKey(String table, String column);
 
@@ -45,9 +45,9 @@ public interface TargetWriter {
   }
 
   /**
-   * Returns the maximum key inside {@code [from, to]}, or empty when the range is empty. The
-   * default throws {@link UnsupportedOperationException}; writers that return {@code true} from
-   * {@link #supportsRangeResume()} must override it.
+   * Returns the maximum key inside {@code [from, to]}, or empty when the range has no non-null
+   * keys. The default throws {@link UnsupportedOperationException}; writers that return
+   * {@code true} from {@link #supportsRangeResume()} must override it.
    */
   default OptionalLong maxKeyBetween(String table, String column, long from, long to) {
     throw new UnsupportedOperationException("TargetWriter does not support range resume");

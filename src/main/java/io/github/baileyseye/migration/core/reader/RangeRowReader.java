@@ -12,10 +12,10 @@ import java.util.OptionalLong;
  */
 public interface RangeRowReader extends RowReader {
 
-  /** Returns the minimum key of a table, or empty when the table is empty. */
+  /** Returns the minimum key of a table, or empty when the table has no non-null keys. */
   OptionalLong minKey(String table, String keyColumn);
 
-  /** Returns the maximum key of a table, or empty when the table is empty. */
+  /** Returns the maximum key of a table, or empty when the table has no non-null keys. */
   OptionalLong maxKey(String table, String keyColumn);
 
   /** Reads up to {@code limit} rows inside {@code (afterKey, maxKeyInclusive]} ordered by key. */
