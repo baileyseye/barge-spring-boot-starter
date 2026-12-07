@@ -32,7 +32,7 @@ PostgreSQL tables by name, streams rows in chunks, writes them with `COPY`, vali
 statistics and records every job in the `migration_job` audit table.
 
 ```
-io.github.baileyseye:barge-spring-boot-starter:0.3.0
+io.github.baileyseye:barge-spring-boot-starter:0.3.1
 ```
 
 ## Features
@@ -95,7 +95,7 @@ load:
 Gradle:
 
 ```kotlin
-implementation("io.github.baileyseye:barge-spring-boot-starter:0.3.0")
+implementation("io.github.baileyseye:barge-spring-boot-starter:0.3.1")
 ```
 
 Maven:
@@ -104,7 +104,7 @@ Maven:
 <dependency>
   <groupId>io.github.baileyseye</groupId>
   <artifactId>barge-spring-boot-starter</artifactId>
-  <version>0.3.0</version>
+  <version>0.3.1</version>
 </dependency>
 ```
 
@@ -644,6 +644,11 @@ packages; applications on Boot 3.5 must stay on 0.1.x and plan an upgrade.
 `Long.MIN_VALUE` sentinel to `OptionalLong`, and adds a default `AdvisoryLock.verify()` method.
 Custom implementations need to return `OptionalLong.empty()` for an empty table or range; the
 default `verify()` keeps existing lock implementations source-compatible.
+
+0.3.1 is a patch release for the advisory-lock reconnection path: cleanup is null-safe when the
+lock cannot be re-acquired, the resolved-table cache is refreshed for every planning run, and a
+full async queue reports the same clear conflict to the caller, the audit table and the in-memory
+job state.
 
 The published POM declares explicit versions for its four API dependencies (Spring Boot
 autoconfigure 4.2.0, Spring Boot JDBC 4.2.0, Spring JDBC 7.1.0, SLF4J 2.0.20) and for the optional

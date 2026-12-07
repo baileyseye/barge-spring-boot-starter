@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-07
+
+### Fixed
+
+- Advisory-lock cleanup is null-safe after a failed re-acquisition, so the original
+  `MigrationConflictException`/`TargetAccessException` is preserved instead of being masked by a
+  `NullPointerException`.
+- The resolved target-table cache is refreshed on every `listTables()` planning call, so a writer
+  bean reused across migrations does not keep stale names.
+- A full async job queue uses the same clear conflict message for the caller, the audit row and the
+  in-memory job state.
+- Clarified the `OptionalLong` javadoc for tables and ranges that contain only null keys.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added
