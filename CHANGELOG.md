@@ -8,8 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The release workflow creates a GitHub Release for every `v*` tag, in addition to the Central
-  Portal upload.
+- The release workflow creates a GitHub Release for every `v*` tag from the matching section of this
+  file, in addition to the Central Portal upload (generated notes are the fallback).
 
 ## [0.2.0] - 2026-12-07
 
