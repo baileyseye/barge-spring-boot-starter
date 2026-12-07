@@ -8,21 +8,33 @@ on:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [ 17, 21, 25 ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Set up JDK 17 for the Gradle toolchain
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+      - name: Set up JDK ${{ matrix.java }} for the Gradle runtime
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and unit test
-        run: ./gradlew build -x integrationTest --no-daemon
+        run: >-
+          ./gradlew build -x integrationTest --no-daemon
+          "-Dorg.gradle.java.installations.paths=$JAVA_HOME_17_X64"
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results
+          name: test-results-java-${{ matrix.java }}
           path: build/reports/tests/
 
   integration:
@@ -42,3 +54,17 @@ jobs:
         with:
           name: integration-results
           path: build/reports/tests/integrationTest/
+
+  consumer-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Publish the starter to the local Maven repository
+        run: ./gradlew publishToMavenLocal -PreleaseVersion=0.3.0-SNAPSHOT --no-daemon
+      - name: Build the sample consumer against the published artifact
+        run: ./gradlew -p samples/demo-app build --no-daemon
