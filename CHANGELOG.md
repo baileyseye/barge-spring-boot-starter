@@ -4,7 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-07
+
+### Security
+
+- Moved to Spring Boot 4.2.0 / Spring Framework 7.1.0, which contain the public OSS fixes for the
+  Spring Framework 6.2 CVEs (CVE-2026-59283, CVE-2026-59374, CVE-2026-59282, CVE-2026-47886,
+  CVE-2026-59431, CVE-2026-59430) and the Actuator CVEs (CVE-2026-59378, CVE-2026-59413,
+  CVE-2026-59409, CVE-2026-59372). The corresponding 6.2.x and 3.5.x fixes are Enterprise Support
+  Only and are not available to public Maven consumers.
+- PostgreSQL JDBC in tests and the sample is 42.7.15, which fixes CVE-2026-54291,
+  CVE-2026-134841 .. CVE-2026-134848 and CVE-2026-107314/107315.
 
 ### Added
 
@@ -18,9 +28,20 @@ All notable changes to this project are documented here. The format follows
 - Prefix wildcard support in `exclude-tables`.
 - Optional `failure-sql` compensation hook for failures after a successful pre-load script.
 - Optional `range-load-timeout-seconds` bound for normal range loading; `0` means no limit.
+- Runnable `samples/demo-app` end-to-end demo: Docker scripts for Oracle XE and PostgreSQL, seed
+  data, a one-shot migration and the expected output.
 
 ### Changed
 
+- **Breaking:** requires Spring Boot 4.2.x. `DataSourceAutoConfiguration`/`DataSourceBuilder` moved
+  to `spring-boot-jdbc`, and the Actuator health API moved to
+  `org.springframework.boot.health.contributor` in `spring-boot-health`; the starter follows the new
+  packages and modules.
+- The published POM no longer imports `spring-boot-dependencies`. Its four API dependencies carry
+  explicit versions, so the starter does not constrain the consumer's whole Spring Boot graph.
+- Testcontainers updated to 2.0.5 (the 2.x artifact names are `testcontainers-*`).
+- Compatibility matrix corrected: 0.2.x targets Boot 4.2.x; 0.1.x is the legacy Boot 3.5 line and
+  has no public OSS security fixes for Spring 6.2.
 - Cyclic target foreign keys are accepted when a pre-load SQL script is configured.
 - Every `COPY`/batch write verifies that the reported row count matches the chunk size.
 
@@ -72,4 +93,5 @@ All notable changes to this project are documented here. The format follows
 - Optional Micrometer metrics, Actuator health, source-guard, retry and one-shot mode.
 - Spring Boot 3.5.x / Java 17 support.
 
+[0.2.0]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.2.0
 [0.1.0]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.1.0

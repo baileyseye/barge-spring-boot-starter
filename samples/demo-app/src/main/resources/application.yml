@@ -13,7 +13,7 @@ barge:
   migration:
     # Oracle source.
     source:
-      url: ${SOURCE_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
+      url: ${SOURCE_URL:jdbc:oracle:thin:@//localhost:1521/XEPDB1}
       username: ${SOURCE_USER:app}
       password: ${SOURCE_PASSWORD:secret}
       schema: ${SOURCE_SCHEMA:APP}
@@ -50,11 +50,8 @@ barge:
       initial-backoff: 500ms
       max-backoff: 5s
 
-    # Optional automatic start after ApplicationReadyEvent.
-    # For a one-shot K8s Job also set exit-after-completion: true.
+    # The demo is a one-shot job: migrate on startup, then exit with 0/1.
+    # Set enabled: false and inject MigrationRunner to control the job yourself.
     run-on-startup:
-      enabled: false
-      exit-after-completion: false
-
-server:
-  port: 8080
+      enabled: true
+      exit-after-completion: true

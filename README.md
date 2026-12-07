@@ -13,7 +13,7 @@
 
 <p align="center">One-way Oracle → PostgreSQL data migration for Spring Boot.</p>
 
-Requires Java 17+ and Spring Boot 3.5.x.
+Requires Java 17+ and Spring Boot 4.2.x.
 
 A single-jar Spring Boot starter that migrates data from Oracle to PostgreSQL with almost no
 application code:
@@ -32,7 +32,7 @@ PostgreSQL tables by name, streams rows in chunks, writes them with `COPY`, vali
 statistics and records every job in the `migration_job` audit table.
 
 ```
-io.github.baileyseye:barge-spring-boot-starter:0.1.0
+io.github.baileyseye:barge-spring-boot-starter:0.2.0
 ```
 
 ## Features
@@ -91,7 +91,7 @@ load:
 Gradle:
 
 ```kotlin
-implementation("io.github.baileyseye:barge-spring-boot-starter:0.1.0")
+implementation("io.github.baileyseye:barge-spring-boot-starter:0.2.0")
 ```
 
 Maven:
@@ -100,7 +100,7 @@ Maven:
 <dependency>
   <groupId>io.github.baileyseye</groupId>
   <artifactId>barge-spring-boot-starter</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
 </dependency>
 ```
 
@@ -174,6 +174,13 @@ public class MigrationLauncher {
   }
 }
 ```
+
+## Demo
+
+[`samples/demo-app`](samples/demo-app) is a runnable end-to-end demo: Docker starts Oracle XE with
+100 users and 1000 orders plus PostgreSQL with the target schema, then the app runs a one-shot
+migration with no migration code of its own. See the [demo README](samples/demo-app/README.md) for
+the two Docker commands, the expected output and verification queries.
 
 ## Three ways to start a migration
 
@@ -449,6 +456,9 @@ disable the check; checksum validation is independent and can stay enabled.
 - Identity/sequence values are moved past `MAX(id)` after the load and verified by default.
 - `resume-enabled=true` continues from `MAX(primary key)`; tables without a single numeric primary
   key must be empty.
+- Keyset pagination needs a numeric primary key that fits in 64 bits. Oracle `NUMBER(19)` is rejected
+  even when its current values are small, because its declared range exceeds `Long.MAX_VALUE`; use
+  `NUMBER(18)` or provide a custom reader.
 - `post-load-sql` is not executed when the load fails. `vacuum-after-load` runs after the validation
   phase and also runs when `validate-after-load=false`; a validation mismatch that is configured as
   fatal stops the job before vacuum.
@@ -478,8 +488,8 @@ Both integrations are optional and activate only when the corresponding classes 
 - Micrometer: point a `MeterRegistry` bean at the application; the starter publishes
   `barge.migration.jobs{status=...}`, `barge.migration.rows.loaded` and
   `barge.migration.duration`.
-- Actuator: with `spring-boot-actuator` on the classpath, an `bargeMigrationHealthIndicator` checks
-  Oracle and PostgreSQL with `SELECT 1`.
+- Actuator: with `spring-boot-health` on the classpath (brought in by the Actuator starter), an
+  `bargeMigrationHealthIndicator` checks Oracle and PostgreSQL with `SELECT 1`.
 
 The starter does not pull either dependency transitively.
 
@@ -586,6 +596,26 @@ audit-schema upgrades.
 The project follows Semantic Versioning. Public API changes are documented in
 [CHANGELOG.md](CHANGELOG.md); pre-1.0 releases may still contain breaking changes, but each one is
 called out explicitly. The jar declares `Automatic-Module-Name: io.github.baileyseye.migration`.
+
+### Spring Boot compatibility
+
+| Spring Boot | Starter | Status |
+|---|---|---|
+| 4.2.x | 0.2.x | Supported. Built and tested with 4.2.0 / Spring Framework 7.1.0. |
+| 3.5.x and earlier | 0.1.x | Legacy line. Public OSS security fixes for Spring 6.2/Boot 3.5 ended, so 0.1.x keeps the known Spring and Actuator CVEs. |
+
+Boot 4.0/4.1 are not covered by CI. The published POM declares 4.2.0, so use the 4.2.x line.
+
+0.2.0 is a breaking change: Boot 4 moved `DataSourceAutoConfiguration`/`DataSourceBuilder` to
+`spring-boot-jdbc` and the Actuator health API to `spring-boot-health`. The starter follows the new
+packages; applications on Boot 3.5 must stay on 0.1.x and plan an upgrade.
+
+The published POM declares explicit versions for its four API dependencies (Spring Boot
+autoconfigure 4.2.0, Spring Boot JDBC 4.2.0, Spring JDBC 7.1.0, SLF4J 2.0.20) and does **not**
+import `spring-boot-dependencies`. A starter must not constrain the consumer's whole Boot dependency
+graph; use your application's own Spring Boot BOM and let normal dependency resolution pick the
+highest version. The same applies to the optional dependencies: they stay `provided`/`optional`
+in the POM and are never pulled transitively.
 
 ## Build and publish
 

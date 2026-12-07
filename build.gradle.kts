@@ -6,11 +6,11 @@ plugins {
   checkstyle
   `maven-publish`
   signing
-  id("org.springframework.boot") version "3.5.16"
+  id("org.springframework.boot") version "4.2.0"
 }
 
 group = "io.github.baileyseye"
-version = providers.gradleProperty("releaseVersion").orNull ?: "0.1.0-SNAPSHOT"
+version = providers.gradleProperty("releaseVersion").orNull ?: "0.2.0-SNAPSHOT"
 description = "Barge Spring Boot Starter"
 
 java {
@@ -43,32 +43,37 @@ repositories {
 }
 
 dependencies {
-  api(platform("org.springframework.boot:spring-boot-dependencies:3.5.16"))
+  // The Spring Boot BOM is used for this build only. A published starter must not export it:
+  // importing it would constrain the consumer's entire Spring Boot dependency graph.
+  annotationProcessor(platform(libs.spring.boot.bom))
+  compileOnly(platform(libs.spring.boot.bom))
+  testImplementation(platform(libs.spring.boot.bom))
 
-  api("org.springframework.boot:spring-boot-autoconfigure")
-  api("org.springframework:spring-jdbc")
-  api("org.slf4j:slf4j-api")
+  // Published API dependencies carry explicit versions, like Spring Boot's own starter POMs.
+  api(libs.spring.boot.autoconfigure)
+  api(libs.spring.boot.jdbc)
+  api(libs.spring.jdbc)
+  api(libs.slf4j.api)
 
-  annotationProcessor(platform("org.springframework.boot:spring-boot-dependencies:3.5.16"))
   annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
   compileOnly("org.springframework.boot:spring-boot-configuration-processor")
 
   // Optional integrations. They are declared as <optional>true</optional> in the published POM.
-  compileOnly("org.springframework.boot:spring-boot-actuator")
+  compileOnly(libs.spring.boot.health)
   compileOnly("io.micrometer:micrometer-core")
   compileOnly("com.oracle.database.jdbc:ojdbc11")
-  compileOnly("org.postgresql:postgresql")
+  compileOnly(libs.postgresql)
 
   testImplementation("org.springframework.boot:spring-boot-starter-jdbc")
   testImplementation("org.springframework.boot:spring-boot-starter-test")
-  testImplementation("org.springframework.boot:spring-boot-actuator")
+  testImplementation(libs.spring.boot.health)
   testImplementation("io.micrometer:micrometer-core")
   testImplementation("org.assertj:assertj-core")
-  testImplementation("org.testcontainers:junit-jupiter:1.21.3")
-  testImplementation("org.testcontainers:postgresql:1.21.3")
-  testImplementation("org.testcontainers:oracle-xe:1.21.3")
+  testImplementation("org.testcontainers:testcontainers-junit-jupiter:2.0.5")
+  testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
+  testImplementation("org.testcontainers:testcontainers-oracle-xe:2.0.5")
   testRuntimeOnly("com.oracle.database.jdbc:ojdbc11")
-  testRuntimeOnly("org.postgresql:postgresql")
+  testRuntimeOnly(libs.postgresql)
   testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -164,8 +169,8 @@ publishing {
           val dependencies = existing?.firstOrNull() as? groovy.util.Node
             ?: root.appendNode("dependencies")
 
-          // Versions are managed by the imported Spring Boot BOM above. Keeping them out of
-          // optional dependencies avoids publishing stale driver versions.
+          // Optional integrations are not part of the runtime contract, so their versions are
+          // resolved by the consumer's own Spring Boot BOM.
           fun optional(groupId: String, artifactId: String) {
             val dependency = dependencies.appendNode("dependency")
             dependency.appendNode("groupId", groupId)
@@ -176,7 +181,7 @@ publishing {
 
           optional("com.oracle.database.jdbc", "ojdbc11")
           optional("org.postgresql", "postgresql")
-          optional("org.springframework.boot", "spring-boot-actuator")
+          optional("org.springframework.boot", "spring-boot-health")
           optional("io.micrometer", "micrometer-core")
         }
       }
@@ -201,4 +206,39 @@ signing {
     useInMemoryPgpKeys(signingKey, signingPassword)
     sign(publishing.publications)
   }
+}
+
+val verifyPublishedMetadata = tasks.register("verifyPublishedMetadata") {
+  group = LifecycleBasePlugin.VERIFICATION_GROUP
+  description = "Fails if the published POM or Gradle metadata exports the Spring Boot BOM."
+  dependsOn(
+    "generatePomFileForMavenJavaPublication",
+    "generateMetadataFileForMavenJavaPublication",
+  )
+
+  val pomFile = layout.buildDirectory.file("publications/mavenJava/pom-default.xml")
+  val moduleFile = layout.buildDirectory.file("publications/mavenJava/module.json")
+  inputs.files(pomFile, moduleFile)
+
+  doLast {
+    val pom = pomFile.get().asFile.readText()
+    check(!pom.contains("<dependencyManagement>")) {
+      "The published POM must not import spring-boot-dependencies; use explicit versions instead."
+    }
+    listOf("spring-boot-autoconfigure", "spring-boot-jdbc", "spring-jdbc", "slf4j-api")
+      .forEach { artifact ->
+        check(Regex("<artifactId>$artifact</artifactId>\\s*<version>[^<]+</version>").containsMatchIn(pom)) {
+          "$artifact must have an explicit version in the published POM."
+        }
+      }
+
+    val module = moduleFile.get().asFile.readText()
+    check(!Regex("\"org.gradle.category\"\\s*:\\s*\"platform\"").containsMatchIn(module)) {
+      "The published Gradle metadata must not export a platform dependency."
+    }
+  }
+}
+
+tasks.check {
+  dependsOn(verifyPublishedMetadata)
 }

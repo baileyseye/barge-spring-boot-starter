@@ -3,7 +3,7 @@ package io.github.baileyseye.migration.config;
 import io.github.baileyseye.migration.health.MigrationHealthIndicator;
 import io.github.baileyseye.migration.job.MigrationRunner;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.actuate.health.HealthIndicator;
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
