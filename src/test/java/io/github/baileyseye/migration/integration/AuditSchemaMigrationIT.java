@@ -28,7 +28,8 @@ class AuditSchemaMigrationIT {
   @BeforeEach
   void cleanTables() {
     new JdbcTemplate(dataSource()).execute(
-      "DROP TABLE IF EXISTS migration_job, migration_job_schema CASCADE");
+      "DROP TABLE IF EXISTS migration_job, migration_job_schema, "
+        + "custom_migration_job, custom_migration_job_schema CASCADE");
   }
 
   @Test
@@ -62,6 +63,18 @@ class AuditSchemaMigrationIT {
   }
 
   @Test
+  void createsAuditTablesWithConfiguredName() {
+    BargeMigrationProperties properties = properties();
+    properties.getAudit().setTableName("custom_migration_job");
+    JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource());
+
+    new MigrationAuditRepository(jdbcTemplate, properties).ensureTable();
+
+    assertThat(tableExists(jdbcTemplate, "custom_migration_job")).isTrue();
+    assertThat(tableExists(jdbcTemplate, "custom_migration_job_schema")).isTrue();
+  }
+
+  @Test
   void refusesNewerAuditSchemaVersion() {
     DriverManagerDataSource dataSource = dataSource();
     JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
@@ -85,6 +98,15 @@ class AuditSchemaMigrationIT {
   private DriverManagerDataSource dataSource() {
     return new DriverManagerDataSource(
       POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+  }
+
+  private boolean tableExists(JdbcTemplate jdbcTemplate, String table) {
+    Integer count = jdbcTemplate.queryForObject(
+      "SELECT COUNT(*) FROM information_schema.tables"
+        + " WHERE table_schema = current_schema() AND table_name = ?",
+      Integer.class, table);
+
+    return count != null && count > 0;
   }
 
   private boolean columnExists(

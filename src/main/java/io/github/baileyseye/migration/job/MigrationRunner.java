@@ -7,9 +7,11 @@ import io.github.baileyseye.migration.core.exception.MigrationJobNotFoundExcepti
 import io.github.baileyseye.migration.core.model.JobStatus;
 import io.github.baileyseye.migration.core.model.MigrationReport;
 import io.github.baileyseye.migration.metrics.MigrationMetrics;
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
@@ -39,6 +41,8 @@ public class MigrationRunner {
   private final TaskExecutor jobExecutor;
   private final MigrationMetrics metrics;
   private final Map<String, MigrationJobState> jobs = new ConcurrentHashMap<>();
+  private final Set<MigrationJobState> activeJobs = ConcurrentHashMap.newKeySet();
+  private final Object activeMonitor = new Object();
 
   public MigrationRunner(
     MigrationEngine engine,
@@ -107,9 +111,45 @@ public class MigrationRunner {
     return auditRepository.listRecent(limit).stream().map(JobSnapshot::of).toList();
   }
 
+  /** Requests cancellation of every job currently submitted or running in this instance. */
+  public void cancelActiveJobs() {
+    activeJobs.forEach(MigrationJobState::requestCancel);
+  }
+
+  /**
+   * Waits until no job is submitted or running in this instance.
+   *
+   * @return {@code true} when all jobs finished within the timeout
+   */
+  public boolean awaitActiveJobs(Duration timeout) {
+    long timeoutNanos = timeout == null ? 0L : Math.max(timeout.toNanos(), 0L);
+    long deadline = System.nanoTime() + timeoutNanos;
+
+    synchronized (activeMonitor) {
+      while (!activeJobs.isEmpty()) {
+        long remaining = deadline - System.nanoTime();
+
+        if (remaining <= 0) {
+          return false;
+        }
+
+        try {
+          activeMonitor.wait(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
+        } catch (InterruptedException exception) {
+          Thread.currentThread().interrupt();
+
+          return false;
+        }
+      }
+
+      return true;
+    }
+  }
+
   private MigrationReport runInternal(String table) {
     MigrationJobState state = newJob(table);
     jobs.put(state.getJobId(), state);
+    registerActive(state);
 
     try {
       auditRepository.create(state.getJobId(), state.getMode(), table);
@@ -130,6 +170,7 @@ public class MigrationRunner {
       metrics.failure();
       throw exception;
     } finally {
+      unregisterActive(state);
       cleanup();
     }
   }
@@ -137,6 +178,7 @@ public class MigrationRunner {
   private String startAsync(String table) {
     MigrationJobState state = newJob(table);
     jobs.put(state.getJobId(), state);
+    registerActive(state);
 
     try {
       auditRepository.create(state.getJobId(), state.getMode(), table);
@@ -145,6 +187,7 @@ public class MigrationRunner {
       return state.getJobId();
     } catch (RejectedExecutionException exception) {
       jobs.remove(state.getJobId());
+      unregisterActive(state);
       MigrationConflictException conflict = new MigrationConflictException(
         "Migration executor queue is full; retry the job later when running jobs have finished",
         exception);
@@ -153,6 +196,7 @@ public class MigrationRunner {
       throw conflict;
     } catch (RuntimeException exception) {
       jobs.remove(state.getJobId());
+      unregisterActive(state);
       auditRepository.fail(state.getJobId(), exception.getMessage());
       state.fail(exception);
       throw exception;
@@ -176,7 +220,22 @@ public class MigrationRunner {
       metrics.failure();
       log.error("Migration job {} failed", state.getJobId(), exception);
     } finally {
+      unregisterActive(state);
       cleanup();
+    }
+  }
+
+  private void registerActive(MigrationJobState state) {
+    synchronized (activeMonitor) {
+      activeJobs.add(state);
+    }
+  }
+
+  private void unregisterActive(MigrationJobState state) {
+    if (activeJobs.remove(state)) {
+      synchronized (activeMonitor) {
+        activeMonitor.notifyAll();
+      }
     }
   }
 

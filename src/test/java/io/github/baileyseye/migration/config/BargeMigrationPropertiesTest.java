@@ -37,6 +37,7 @@ class BargeMigrationPropertiesTest {
     assertThat(properties.getParallelism()).isEqualTo(1);
 
     assertThat(properties.getBootstrap().isEnabled()).isTrue();
+    assertThat(properties.getAudit().getTableName()).isEqualTo("migration_job");
     assertThat(properties.getLock().isEnabled()).isTrue();
     assertThat(properties.getRunOnStartup().isEnabled()).isFalse();
   }
@@ -49,6 +50,16 @@ class BargeMigrationPropertiesTest {
     assertThatThrownBy(properties::afterPropertiesSet)
       .isInstanceOf(MigrationConfigurationException.class)
       .hasMessageContaining("chunk-size");
+  }
+
+  @Test
+  void rejectsBlankAuditTableName() {
+    BargeMigrationProperties properties = new BargeMigrationProperties();
+    properties.getAudit().setTableName(" ");
+
+    assertThatThrownBy(properties::afterPropertiesSet)
+      .isInstanceOf(MigrationConfigurationException.class)
+      .hasMessageContaining("audit.table-name");
   }
 
   @Test

@@ -14,8 +14,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /** Durable job registry stored in the PostgreSQL target database. */
 public class MigrationAuditRepository {
 
-  private static final String TABLE = "migration_job";
-  private static final String SCHEMA_TABLE = "migration_job_schema";
   private static final int SCHEMA_VERSION = 1;
 
   private final JdbcTemplate jdbcTemplate;
@@ -33,8 +31,8 @@ public class MigrationAuditRepository {
       return;
     }
 
-    String table = qualifiedTable();
-    String schemaTable = qualifiedTable(SCHEMA_TABLE);
+    String table = qualifiedTable(tableName());
+    String schemaTable = qualifiedTable(schemaTableName());
 
     try {
       jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS " + table + " ("
@@ -234,8 +232,16 @@ public class MigrationAuditRepository {
     return timestamp == null ? null : timestamp.toInstant();
   }
 
+  private String tableName() {
+    return properties.getAudit().getTableName().trim();
+  }
+
+  private String schemaTableName() {
+    return tableName() + "_schema";
+  }
+
   private String qualifiedTable() {
-    return qualifiedTable(TABLE);
+    return qualifiedTable(tableName());
   }
 
   private String qualifiedTable(String table) {

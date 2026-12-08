@@ -8,6 +8,7 @@ import io.github.baileyseye.migration.core.model.ColumnPlan;
 import io.github.baileyseye.migration.core.model.PrimaryKeyMetadata;
 import io.github.baileyseye.migration.core.model.TablePlan;
 import io.github.baileyseye.migration.core.writer.TargetWriter;
+import java.math.BigDecimal;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -83,7 +84,7 @@ public class TablePlanner {
         continue;
       }
 
-      if (SYSTEM_TABLES.contains(sourceLower) || isExcluded(sourceLower, excludePatterns)) {
+      if (isSystemTable(sourceLower) || isExcluded(sourceLower, excludePatterns)) {
         continue;
       }
 
@@ -209,7 +210,7 @@ public class TablePlanner {
 
       if (sourceKeyMetadata != null && targetKeyMetadata != null
         && isIntegerKey(sourceKeyMetadata) && isIntegerKey(targetKeyMetadata)) {
-        if (exceedsLongRange(sourceKeyMetadata) || exceedsLongRange(targetKeyMetadata)) {
+        if (exceedsLongRange(sourceKeyMetadata, sourceTable)) {
           throw new MigrationException("Primary key '" + sourceTable + "." + sourceKeyMetadata.name()
             + "' exceeds the 64-bit range supported by keyset pagination; use a narrower key "
             + "or a custom reader");
@@ -459,8 +460,34 @@ public class TablePlanner {
     return INTEGER_KEY_TYPES.contains(column.jdbcType()) && column.decimalDigits() == 0;
   }
 
-  private boolean exceedsLongRange(ColumnMetadata column) {
-    return (column.jdbcType() == Types.NUMERIC || column.jdbcType() == Types.DECIMAL)
-      && column.size() > 18;
+  private boolean isSystemTable(String table) {
+    if (SYSTEM_TABLES.contains(table)) {
+      return true;
+    }
+
+    String auditTable = properties.getAudit().getTableName().trim().toLowerCase(Locale.ROOT);
+
+    return table.equals(auditTable) || table.equals(auditTable + "_schema");
+  }
+
+  private boolean exceedsLongRange(ColumnMetadata column, String table) {
+    if ((column.jdbcType() != Types.NUMERIC && column.jdbcType() != Types.DECIMAL)
+      || column.size() <= 18) {
+      return false;
+    }
+
+    Optional<MetadataProvider.NumericRange> range =
+      metadataProvider.numericRange(table, column.name());
+
+    if (range.isEmpty()) {
+      return true;
+    }
+
+    MetadataProvider.NumericRange values = range.get();
+
+    return (values.minimum() != null
+        && values.minimum().compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) < 0)
+      || (values.maximum() != null
+        && values.maximum().compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0);
   }
 }

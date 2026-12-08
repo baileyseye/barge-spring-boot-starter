@@ -2,8 +2,10 @@ package io.github.baileyseye.migration.config;
 
 import io.github.baileyseye.migration.core.model.MigrationReport;
 import io.github.baileyseye.migration.job.MigrationRunner;
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationListener;
@@ -15,7 +17,8 @@ import org.springframework.context.ConfigurableApplicationContext;
  * <p>By default the job runs asynchronously. With {@code run-on-startup.exit-after-completion=true}
  * it runs synchronously and terminates the JVM with 0/1, which is suitable for one-shot Jobs.
  */
-public class MigrationStartupListener implements ApplicationListener<ApplicationReadyEvent> {
+public class MigrationStartupListener
+  implements ApplicationListener<ApplicationReadyEvent>, DisposableBean {
 
   private static final Logger log = LoggerFactory.getLogger(MigrationStartupListener.class);
 
@@ -55,11 +58,10 @@ public class MigrationStartupListener implements ApplicationListener<Application
       MigrationReport report = table == null || table.isBlank()
         ? runner.runAll()
         : runner.run(table);
-      boolean ok = "SUCCEEDED".equals(report.status())
-        && (report.validated() || !properties.isValidateAfterLoad());
+      boolean ok = isSuccessful(report);
       exitCode = ok ? 0 : 1;
-      log.info("Barge one-shot migration finished: status={}, rows={}, exitCode={}",
-        report.status(), report.rowsLoaded(), exitCode);
+      log.info("Barge one-shot migration finished: status={}, rows={}, validated={}, exitCode={}",
+        report.status(), report.rowsLoaded(), report.validated(), exitCode);
     } catch (RuntimeException exception) {
       log.error("Barge one-shot migration failed", exception);
     }
@@ -67,5 +69,26 @@ public class MigrationStartupListener implements ApplicationListener<Application
     int code = exitCode;
     SpringApplication.exit(context, () -> code);
     System.exit(code);
+  }
+
+  /** A successful run exits with 0 even when validation mismatches are configured as non-fatal. */
+  static boolean isSuccessful(MigrationReport report) {
+    return "SUCCEEDED".equals(report.status());
+  }
+
+  @Override
+  public void destroy() {
+    if (!properties.getRunOnStartup().isExitAfterCompletion()) {
+      return;
+    }
+
+    runner.cancelActiveJobs();
+    int timeoutSeconds = Math.max(properties.getShutdownTimeoutSeconds(), 0);
+    boolean stopped = runner.awaitActiveJobs(Duration.ofSeconds(timeoutSeconds));
+
+    if (!stopped) {
+      log.warn("Barge one-shot migration did not stop within {} second(s); "
+        + "the process will exit and an interrupted load must be resumed", timeoutSeconds);
+    }
   }
 }

@@ -61,6 +61,27 @@ public class OracleMetadataProvider implements MetadataProvider {
   }
 
   @Override
+  public Optional<NumericRange> numericRange(String table, String column) {
+    String sql = "SELECT MIN(" + quote(column) + "), MAX(" + quote(column) + ") FROM "
+      + qualifiedTable(table);
+
+    try {
+      NumericRange range = jdbcTemplate.query(sql, resultSet -> {
+        if (!resultSet.next()) {
+          return new NumericRange(null, null);
+        }
+
+        return new NumericRange(resultSet.getBigDecimal(1), resultSet.getBigDecimal(2));
+      });
+
+      return Optional.ofNullable(range);
+    } catch (RuntimeException exception) {
+      throw new SourceAccessException("Unable to read the numeric key range of Oracle table '"
+        + table + "." + column + "'", exception);
+    }
+  }
+
+  @Override
   public long countRows(String table) {
     String sql = "SELECT COUNT(*) FROM " + qualifiedTable(table);
 

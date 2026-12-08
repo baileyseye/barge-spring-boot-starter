@@ -12,6 +12,7 @@ import io.github.baileyseye.migration.core.model.ColumnMetadata;
 import io.github.baileyseye.migration.core.model.PrimaryKeyMetadata;
 import io.github.baileyseye.migration.core.model.TablePlan;
 import io.github.baileyseye.migration.core.writer.TargetWriter;
+import java.math.BigDecimal;
 import java.sql.Types;
 import java.util.List;
 import java.util.Map;
@@ -94,6 +95,7 @@ class TablePlannerTest {
     givenColumns("LEGACY", column("ID", Types.NUMERIC), column("OLD_COLUMN", Types.VARCHAR));
     givenColumns("app", column("id", Types.BIGINT));
     givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
     properties.getTableMapping().put("LEGACY", "app");
 
     List<TablePlan> plans = planner.buildPlans(null);
@@ -301,6 +303,56 @@ class TablePlannerTest {
       .containsExactly("app");
     assertThat(planner.buildPlans("APP")).extracting(TablePlan::targetTable)
       .containsExactly("app");
+  }
+
+  @Test
+  void acceptsNumber19KeyWhenActualValuesFitLong() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC, 19));
+    givenColumns("app", column("id", Types.BIGINT));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+    when(metadataProvider.numericRange("LEGACY", "ID"))
+      .thenReturn(Optional.of(new MetadataProvider.NumericRange(
+        BigDecimal.ONE, BigDecimal.valueOf(1_000))));
+
+    List<TablePlan> plans = planner.buildPlans(null);
+
+    assertThat(plans).hasSize(1);
+    assertThat(plans.get(0).keyset()).isTrue();
+  }
+
+  @Test
+  void rejectsNumber19KeyWhenActualValuesExceedLong() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC, 19));
+    givenColumns("app", column("id", Types.BIGINT));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+    when(metadataProvider.numericRange("LEGACY", "ID"))
+      .thenReturn(Optional.of(new MetadataProvider.NumericRange(
+        BigDecimal.ONE, BigDecimal.valueOf(Long.MAX_VALUE).add(BigDecimal.ONE))));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("exceeds the 64-bit range");
+  }
+
+  @Test
+  void rejectsNumber19KeyWhenTheActualRangeIsUnknown() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC, 19));
+    givenColumns("app", column("id", Types.BIGINT));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+    when(metadataProvider.numericRange("LEGACY", "ID")).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("exceeds the 64-bit range");
   }
 
   private void givenCycle() {

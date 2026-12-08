@@ -4,6 +4,7 @@ import io.github.baileyseye.migration.config.BargeMigrationProperties;
 import io.github.baileyseye.migration.core.exception.MigrationConfigurationException;
 import io.github.baileyseye.migration.core.exception.MigrationConflictException;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,6 +27,7 @@ public class OracleSourceGuard {
 
   private final JdbcTemplate jdbcTemplate;
   private final BargeMigrationProperties properties;
+  private final AtomicBoolean scopeWarningLogged = new AtomicBoolean();
 
   public OracleSourceGuard(JdbcTemplate jdbcTemplate, BargeMigrationProperties properties) {
     this.jdbcTemplate = jdbcTemplate;
@@ -37,6 +39,13 @@ public class OracleSourceGuard {
 
     if (!guard.isEnabled()) {
       return new Snapshot(-1, null);
+    }
+
+    if (guard.isRequireIdle() && !guard.isFailOnScnChange()
+      && scopeWarningLogged.compareAndSet(false, true)) {
+      log.warn("source-guard.require-idle checks only active sessions in schema {}; writes from "
+        + "other schemas are not detected and SCN changes are not fatal because "
+        + "source-guard.fail-on-scn-change=false", schema());
     }
 
     long activeSessions = guard.isRequireIdle() ? activeSessions() : -1;

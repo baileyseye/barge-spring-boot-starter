@@ -151,6 +151,8 @@ public class BargeMigrationProperties implements InitializingBean {
   /** Audit table bootstrap settings. */
   private final Bootstrap bootstrap = new Bootstrap();
 
+  private final Audit audit = new Audit();
+
   /** Cross-instance guard that prevents two migrations from running at the same time. */
   private final Lock lock = new Lock();
 
@@ -181,6 +183,10 @@ public class BargeMigrationProperties implements InitializingBean {
     require(!truncateBeforeLoad || !resumeEnabled,
       "barge.migration.truncate-before-load and resume-enabled cannot both be enabled");
     require(rangeParallelism >= 1, "barge.migration.range-parallelism must be >= 1");
+    require(audit.getTableName() != null && !audit.getTableName().isBlank(),
+      "barge.migration.audit.table-name must not be empty");
+    require(audit.getTableName().trim().length() <= 55,
+      "barge.migration.audit.table-name must be at most 55 characters");
 
     if (target.getUrl() != null && !target.getUrl().isBlank()) {
       require(rangeParallelism <= source.getMaxPoolSize(),
@@ -398,6 +404,10 @@ public class BargeMigrationProperties implements InitializingBean {
 
   public Bootstrap getBootstrap() {
     return bootstrap;
+  }
+
+  public Audit getAudit() {
+    return audit;
   }
 
   public Lock getLock() {
@@ -748,10 +758,28 @@ public class BargeMigrationProperties implements InitializingBean {
     }
   }
 
+  /** Audit table settings. */
+  public static class Audit {
+
+    /**
+     * Audit table name in the target schema. The schema-version table is
+     * {@code <table-name>_schema}. Default: {@code migration_job}.
+     */
+    private String tableName = "migration_job";
+
+    public String getTableName() {
+      return tableName;
+    }
+
+    public void setTableName(String tableName) {
+      this.tableName = tableName;
+    }
+  }
+
   /** Audit table bootstrap. */
   public static class Bootstrap {
 
-    /** Create the {@code migration_job} audit table on startup. Idempotent. */
+    /** Create the audit table on startup. Idempotent. */
     private boolean enabled = true;
 
     public boolean isEnabled() {

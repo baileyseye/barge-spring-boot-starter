@@ -313,6 +313,7 @@ All properties are under `barge.migration`.
 | `run-on-startup.table` | — | Restrict startup job to one table |
 | `run-on-startup.exit-after-completion` | `false` | Run synchronously, close the context and `System.exit(0/1)` |
 | `bootstrap.enabled` | `true` | Create the audit table on startup |
+| `audit.table-name` | `migration_job` | Audit table name in the target schema; the version table is `<name>_schema` |
 | `lock.enabled` | `true` | PostgreSQL session-level advisory migration lock (requires session pooling or a direct connection) |
 | `lock.key` | `7346287123456789` | Advisory lock key, identical on all instances |
 
@@ -335,6 +336,12 @@ GRANT SELECT_CATALOG_ROLE TO <oracle_user>;
 SCN changes are logged but do not fail the job by default, because unrelated database activity also
 moves the SCN. Set `source-guard.fail-on-scn-change=true` to make a change fatal, or disable the
 guard with `source-guard.enabled=false` when the grants cannot be provided.
+
+The idle check is scoped to the configured source schema. A session connected to another schema can
+still write to the same tables; the SCN check is the only global signal, and it is non-fatal by
+default. For a strict initial load, set `source-guard.fail-on-scn-change=true` and make sure the
+source schema is the only writer. The starter logs a one-time warning when these two settings are
+combined in the loose configuration.
 
 When capturing the SCN, the guard first calls `DBMS_FLASHBACK.GET_SYSTEM_CHANGE_NUMBER`, then falls
 back to `SELECT CURRENT_SCN FROM V$DATABASE`. If both fail and `source-guard.require-scn=false` (the
@@ -485,30 +492,156 @@ disable the check; checksum validation is independent and can stay enabled.
 - Identity/sequence values are moved past `MAX(id)` after the load and verified by default.
 - `resume-enabled=true` continues from `MAX(primary key)`; tables without a single numeric primary
   key must be empty.
-- Keyset pagination needs a numeric primary key that fits in 64 bits. Oracle `NUMBER(19)` is rejected
-  even when its current values are small, because its declared range exceeds `Long.MAX_VALUE`; use
-  `NUMBER(18)` or provide a custom reader.
+- Keyset pagination needs a numeric primary key that fits in 64 bits. For `NUMBER` keys with
+  precision above 18, the planner checks the actual `MIN`/`MAX`; the table is accepted when every
+  value fits `Long`, otherwise planning fails with an actionable error. Custom `MetadataProvider`
+  implementations that do not expose the range keep the conservative declared-precision rejection.
 - `post-load-sql` is not executed when the load fails. `vacuum-after-load` runs after the validation
   phase and also runs when `validate-after-load=false`; a validation mismatch that is configured as
   fatal stops the job before vacuum.
 
-## One-shot jobs
+## Deployment recipes
 
-For a Kubernetes Job, Jenkins agent or CI runner, enable both flags:
+### One-shot Kubernetes Job / Jenkins
+
+A runner application enables both flags:
 
 ```yaml
+spring:
+  main:
+    web-application-type: none
+
 barge:
   migration:
+    source:
+      url: ${SOURCE_URL}
+      username: ${SOURCE_USER}
+      password: ${SOURCE_PASSWORD}
+      schema: ${SOURCE_SCHEMA}
+    include-tables:
+      - APP_USERS
+      - APP_ORDERS
+    resume-enabled: true          # or truncate-before-load: true; not both
+    validate-after-load: true
+    fail-on-validation-mismatch: true
+    source-guard:
+      enabled: true
+      require-idle: true
+      fail-on-scn-change: true
     run-on-startup:
       enabled: true
       exit-after-completion: true
 ```
 
-The listener then runs the migration synchronously, closes the Spring context and exits the JVM with
-code `0` on success or `1` on failure. Without `exit-after-completion` the job runs asynchronously and
-the process stays alive, as expected for a long-running application.
+The runner app is a normal Spring Boot application; [`samples/demo-app`](samples/demo-app) is a
+working example. The starter is a library and does not ship a main class or the database drivers.
 
-Shutdown waits up to `shutdown-timeout-seconds` for an async job to finish before interrupting it.
+Kubernetes Job:
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: barge-migration
+spec:
+  parallelism: 1
+  completions: 1
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 300
+      containers:
+        - name: barge
+          image: registry.example.com/barge-runner:0.3.1
+          envFrom:
+            - secretRef:
+                name: barge-secrets      # SOURCE_URL, SOURCE_USER, SOURCE_PASSWORD
+            - configMapRef:
+                name: barge-config       # SOURCE_SCHEMA
+```
+
+- Keep `parallelism: 1` and `completions: 1`; the advisory lock allows one migration at a time.
+- `terminationGracePeriodSeconds` must exceed the longest chunk plus `shutdown-timeout-seconds`.
+  On SIGTERM the starter cancels between chunks and releases the lock before the JVM exits.
+- A retry needs `resume-enabled=true` (continue from `MAX(key)`) or `truncate-before-load=true`
+  (clean reload). With neither, a non-empty target fails fast with a clear error.
+- `backoffLimit: 0` is often the right first choice: inspect the failed Job, fix the cause, and
+  re-run explicitly instead of blind retries.
+
+Jenkins:
+
+```groovy
+withEnv(['SOURCE_URL=...', 'SOURCE_SCHEMA=APP']) {
+  withCredentials([usernamePassword(credentialsId: 'barge-db',
+                                    usernameVariable: 'SOURCE_USER',
+                                    passwordVariable: 'SOURCE_PASSWORD')]) {
+    sh './gradlew clean bootJar'
+    sh 'java -jar build/libs/barge-runner.jar'
+  }
+}
+```
+
+The JVM exits `0` only when the migration status is `SUCCEEDED`; a fatal validation mismatch, a lock
+conflict or a failed SQL script exits `1`. Non-fatal validation mismatches
+(`fail-on-validation-mismatch=false`) still exit `0`; the warning is in the logs and in
+`report.validated`.
+
+### HTTP endpoint (single instance)
+
+The starter deliberately ships no web layer. In a single-instance application, add a thin controller:
+
+```java
+@RestController
+@RequestMapping("/admin/migrations")
+class MigrationController {
+
+  private final MigrationRunner runner;
+
+  MigrationController(MigrationRunner runner) {
+    this.runner = runner;
+  }
+
+  @PostMapping
+  ResponseEntity<JobSnapshot> start() {
+    String jobId = runner.runAsync();
+    return ResponseEntity.accepted().body(runner.getJob(jobId));
+  }
+
+  @GetMapping("/{jobId}")
+  JobSnapshot status(@PathVariable String jobId) {
+    return runner.getJob(jobId);
+  }
+
+  @DeleteMapping("/{jobId}")
+  JobSnapshot cancel(@PathVariable String jobId) {
+    return runner.cancel(jobId);
+  }
+}
+```
+
+- Keep `parallelism: 1`: the starter is built for one active migration and a global advisory lock.
+- `runAsync` returns immediately; never call `runAll()` from an HTTP request thread.
+- `getJob` falls back to the audit table after a restart. `cancel` works on the instance that owns
+  the job; this recipe assumes one replica.
+- Protect the endpoint with Spring Security. The starter has no authentication and never proxies
+  source credentials.
+- Map `MigrationConflictException` to `409`, `MigrationJobNotFoundException` to `404`,
+  `MigrationConfigurationException` to `400`, and `MigrationValidationException` to `422`.
+- A full async queue also returns `MigrationConflictException`; the rejected attempt is recorded in
+  the audit table.
+
+### Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| `Another migration is already running (PostgreSQL advisory lock is held)` | another runner holds `lock.key`; wait or stop it, do not start a parallel Job |
+| `Target table ... is not empty` | choose `truncate-before-load` or `resume-enabled`; they are mutually exclusive |
+| `Unable to check active Oracle sessions` | grant `SELECT ON V_$SESSION` / `V_$DATABASE` or disable `source-guard.require-idle` |
+| `Primary key ... exceeds the 64-bit range` | actual MIN/MAX do not fit `Long`; use a narrower key or a custom reader |
+| Job exits `1` after validation | `fail-on-validation-mismatch=true` made the mismatch fatal; read `report`/audit `error_message` |
+| SIGTERM kills a long migration | increase `terminationGracePeriodSeconds`; use `resume-enabled` so a restart continues |
+| Audit table cannot be created | the target user lacks DDL; pre-create the table and set `bootstrap.enabled=false` |
 
 ## Metrics and health
 
@@ -581,10 +714,12 @@ CREATE TABLE IF NOT EXISTS migration_job (
 );
 ```
 
-The schema version is stored in `migration_job_schema`. Startup applies idempotent
+The table name is configurable with `barge.migration.audit.table-name` (default `migration_job`);
+the schema-version table is `<table-name>_schema`. Startup applies idempotent
 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` upgrades, so an audit table created by an older version
 remains usable. A version newer than the starter supports fails with a clear error instead of writing
-into an unknown schema.
+into an unknown schema. When `bootstrap.enabled=false`, create both tables (using the DDL above with
+the configured name) before the first run.
 
 ## Schema expectations
 

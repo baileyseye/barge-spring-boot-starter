@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- One-shot jobs exit `0` when validation mismatches are configured as non-fatal
+  (`fail-on-validation-mismatch=false`); fatal mismatches still exit `1`.
+- SIGTERM/context shutdown cancels a running one-shot migration between chunks and waits up to
+  `shutdown-timeout-seconds` before the process exits.
+
+### Changed
+
+- `NUMBER(19)` primary keys are accepted when their actual `MIN`/`MAX` fit in 64 bits; custom
+  `MetadataProvider` implementations keep the conservative declared-precision check.
+- The audit table name is configurable with `barge.migration.audit.table-name`; the version table is
+  `<name>_schema`.
+- The source guard logs a one-time warning when `require-idle` is schema-scoped and SCN changes are
+  non-fatal.
+
 ## [0.3.1] - 2026-12-07
 
 ### Fixed
