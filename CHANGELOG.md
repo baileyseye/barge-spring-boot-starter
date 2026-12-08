@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The consumer-smoke CI job derives the starter version from `gradle.properties` instead of
+  hardcoding it, so the demo always builds against the version published to mavenLocal.
+
 ## [0.3.2] - 2026-12-08
 
 ### Fixed

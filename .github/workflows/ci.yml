@@ -46,7 +46,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Oracle XE -> PostgreSQL integration test
+      - name: Oracle Database Free -> PostgreSQL integration test
         run: ./gradlew integrationTest --no-daemon
       - name: Upload integration report
         if: always()
@@ -64,7 +64,13 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Check the sample uses the same starter version
+        run: |
+          VERSION=$(sed -n 's/^version=//p' gradle.properties)
+          grep -F -q "barge-spring-boot-starter:${VERSION}" samples/demo-app/build.gradle.kts
       - name: Publish the starter to the local Maven repository
-        run: ./gradlew publishToMavenLocal -PreleaseVersion=0.3.1-SNAPSHOT --no-daemon
+        run: |
+          VERSION=$(sed -n 's/^version=//p' gradle.properties)
+          ./gradlew publishToMavenLocal "-PreleaseVersion=${VERSION}" --no-daemon
       - name: Build the sample consumer against the published artifact
         run: ./gradlew -p samples/demo-app build --no-daemon
