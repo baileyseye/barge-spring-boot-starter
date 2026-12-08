@@ -1,10 +1,11 @@
 # Demo consumer
 
-Runs a real Oracle XE → PostgreSQL migration with the starter and no migration code of its own.
+Runs a real Oracle Database Free 23 → PostgreSQL migration with the starter and no migration code of
+its own.
 
 The demo container scripts create:
 
-- **Oracle source** (`APP` schema in `XEPDB1`): `APP_USERS` with 100 rows, `APP_ORDERS` with
+- **Oracle source** (`APP` schema in `FREEPDB1`): `APP_USERS` with 100 rows, `APP_ORDERS` with
   1000 rows, a primary key on each table and a foreign key from orders to users.
 - **PostgreSQL target** (`app` database): empty `app_users` and `app_orders` tables with identity
   columns. The starter migrates data only, so the target schema must already exist.
@@ -12,7 +13,7 @@ The demo container scripts create:
 ## Prerequisites
 
 - JDK 17+
-- Docker with at least 4 GB of memory available (Oracle XE requirement)
+- Docker with at least 4 GB of memory available (Oracle Database Free requirement)
 
 ## 1. Start the databases
 
@@ -31,7 +32,7 @@ powershell -ExecutionPolicy Bypass -File .\docker\postgres.ps1
 ```
 
 Both scripts wait for the container health check and print the JDBC URL. Each invocation recreates
-its container, so Oracle XE starts from the seeded state and takes 1–3 minutes.
+its container, so Oracle Database Free starts from the seeded state and takes 1–3 minutes.
 
 Override ports with `ORACLE_PORT` / `POSTGRES_PORT` if the defaults (`1521` / `5432`) are taken, and
 update `SOURCE_URL` / `TARGET_URL` accordingly.
@@ -95,8 +96,7 @@ Everything is in [`src/main/resources/application.yml`](src/main/resources/appli
 mandatory part is only `barge.migration.source.*`; the target is reused from `spring.datasource`.
 The demo explicitly enables the source guard, which needs the grants that
 [`docker/oracle-init/01-schema.sql`](docker/oracle-init/01-schema.sql) adds to the `APP` user.
-`XEPDB1` is the pluggable database of the `gvenzl/oracle-xe` image; Oracle Database Free usually
-uses `FREEPDB1`.
+`FREEPDB1` is the default pluggable database of the `gvenzl/oracle-free` image.
 
 To start the migration from your own code instead, set `run-on-startup.enabled: false` and inject
 [`MigrationRunner`](../../src/main/java/io/github/baileyseye/migration/job/MigrationRunner.java).

@@ -23,7 +23,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class AuditSchemaMigrationIT {
 
   @Container
-  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
 
   @BeforeEach
   void cleanTables() {

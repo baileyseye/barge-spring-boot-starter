@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.2] - 2026-12-08
 
 ### Fixed
 
@@ -21,6 +21,10 @@ All notable changes to this project are documented here. The format follows
   `<name>_schema`.
 - The source guard logs a one-time warning when `require-idle` is schema-scoped and SCN changes are
   non-fatal.
+- The demo and integration tests use `gvenzl/oracle-free:23-slim` and `postgres:17-alpine`; the demo
+  source PDB is `FREEPDB1`.
+- Integration tests use the `testcontainers-oracle-free` module instead of the legacy Oracle XE
+  container.
 
 ## [0.3.1] - 2026-12-07
 
@@ -176,5 +180,8 @@ All notable changes to this project are documented here. The format follows
 - Optional Micrometer metrics, Actuator health, source-guard, retry and one-shot mode.
 - Spring Boot 3.5.x / Java 17 support.
 
+[0.3.2]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.3.2
+[0.3.1]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.3.1
+[0.3.0]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.3.0
 [0.2.0]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.2.0
 [0.1.0]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.1.0

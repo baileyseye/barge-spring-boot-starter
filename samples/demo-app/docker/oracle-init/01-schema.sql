@@ -1,9 +1,9 @@
 -- Demo source schema for the Barge starter.
--- Executed by the gvenzl/oracle-xe image as SYS against the CDB, so switch to the
+-- Executed by the gvenzl/oracle-free image as SYS against the CDB, so switch to the
 -- application PDB first. The APP user itself is created by APP_USER/APP_USER_PASSWORD.
 WHENEVER SQLERROR EXIT SQL.SQLCODE
 
-ALTER SESSION SET CONTAINER = XEPDB1;
+ALTER SESSION SET CONTAINER = FREEPDB1;
 
 CREATE TABLE APP.APP_USERS (
   ID NUMBER(19) NOT NULL,

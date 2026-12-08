@@ -32,7 +32,7 @@ PostgreSQL tables by name, streams rows in chunks, writes them with `COPY`, vali
 statistics and records every job in the `migration_job` audit table.
 
 ```
-io.github.baileyseye:barge-spring-boot-starter:0.3.1
+io.github.baileyseye:barge-spring-boot-starter:0.3.2
 ```
 
 ## Features
@@ -95,7 +95,7 @@ load:
 Gradle:
 
 ```kotlin
-implementation("io.github.baileyseye:barge-spring-boot-starter:0.3.1")
+implementation("io.github.baileyseye:barge-spring-boot-starter:0.3.2")
 ```
 
 Maven:
@@ -104,7 +104,7 @@ Maven:
 <dependency>
   <groupId>io.github.baileyseye</groupId>
   <artifactId>barge-spring-boot-starter</artifactId>
-  <version>0.3.1</version>
+  <version>0.3.2</version>
 </dependency>
 ```
 
@@ -181,7 +181,7 @@ public class MigrationLauncher {
 
 ## Demo
 
-[`samples/demo-app`](samples/demo-app) is a runnable end-to-end demo: Docker starts Oracle XE with
+[`samples/demo-app`](samples/demo-app) is a runnable end-to-end demo: Docker starts Oracle Database Free 23 with
 100 users and 1000 orders plus PostgreSQL with the target schema, then the app runs a one-shot
 migration with no migration code of its own. See the [demo README](samples/demo-app/README.md) for
 the two Docker commands, the expected output and verification queries.
@@ -553,7 +553,7 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
         - name: barge
-          image: registry.example.com/barge-runner:0.3.1
+          image: registry.example.com/barge-runner:0.3.2
           envFrom:
             - secretRef:
                 name: barge-secrets      # SOURCE_URL, SOURCE_USER, SOURCE_PASSWORD
@@ -747,7 +747,7 @@ From this repository (Docker required):
 
 ```bash
 ./gradlew test             # unit and auto-configuration tests
-./gradlew integrationTest  # Oracle XE + PostgreSQL Testcontainers
+./gradlew integrationTest  # Oracle Database Free + PostgreSQL Testcontainers
 ```
 
 The integration suite exercises real Oracle/PostgreSQL behavior: the type matrix including
@@ -797,7 +797,7 @@ in the POM and are never pulled transitively.
 
 ```bash
 ./gradlew build                  # unit tests, jar, sources jar and javadoc jar
-./gradlew integrationTest        # Testcontainers: Oracle XE -> PostgreSQL (Docker required)
+./gradlew integrationTest        # Testcontainers: Oracle Database Free -> PostgreSQL (Docker required)
 ./gradlew publishToMavenLocal    # install the current snapshot locally
 ./gradlew publish                # publish a Maven Central compatible staging repository
 ./gradlew bundleRelease          # build build/central-bundle/*.zip

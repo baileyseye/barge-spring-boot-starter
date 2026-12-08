@@ -13,7 +13,7 @@ barge:
   migration:
     # Oracle source.
     source:
-      url: ${SOURCE_URL:jdbc:oracle:thin:@//localhost:1521/XEPDB1}
+      url: ${SOURCE_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
       username: ${SOURCE_USER:app}
       password: ${SOURCE_PASSWORD:secret}
       schema: ${SOURCE_SCHEMA:APP}

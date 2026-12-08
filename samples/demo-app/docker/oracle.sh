@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts Oracle XE with the demo source schema (100 users, 1000 orders).
+# Starts Oracle Database Free 23 with the demo source schema (100 users, 1000 orders).
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -20,23 +20,23 @@ docker run -d \
   --health-timeout 5s \
   --health-retries 40 \
   -v "$PWD/oracle-init:/container-entrypoint-initdb.d:ro" \
-  gvenzl/oracle-xe:21-slim >/dev/null
+  gvenzl/oracle-free:23-slim >/dev/null
 
-echo "Oracle XE is starting; the first run can take 1-3 minutes..."
+echo "Oracle Database Free is starting; the first run can take 1-3 minutes..."
 for ((i = 0; i < 220; i++)); do
   status="$(docker inspect -f '{{.State.Health.Status}}' "$NAME" 2>/dev/null || echo starting)"
   if [ "$status" = "healthy" ]; then
-    echo "Oracle XE is ready: jdbc:oracle:thin:@//localhost:${PORT}/XEPDB1 (app/secret, schema APP)"
+    echo "Oracle Database Free is ready: jdbc:oracle:thin:@//localhost:${PORT}/FREEPDB1 (app/secret, schema APP)"
     exit 0
   fi
   if [ "$status" = "unhealthy" ]; then
-    echo "Oracle XE failed to start:" >&2
+    echo "Oracle Database Free failed to start:" >&2
     docker logs --tail 100 "$NAME" >&2
     exit 1
   fi
   sleep 2
 done
 
-echo "Timed out waiting for Oracle XE:" >&2
+echo "Timed out waiting for Oracle Database Free:" >&2
 docker logs --tail 100 "$NAME" >&2
 exit 1

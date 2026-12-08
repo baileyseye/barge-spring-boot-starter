@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "io.github.baileyseye"
-version = providers.gradleProperty("releaseVersion").orNull ?: "0.3.1-SNAPSHOT"
+version = providers.gradleProperty("releaseVersion").orNull ?: "0.3.2-SNAPSHOT"
 description = "Barge Spring Boot Starter"
 
 java {
@@ -71,7 +71,7 @@ dependencies {
   testImplementation("org.assertj:assertj-core")
   testImplementation("org.testcontainers:testcontainers-junit-jupiter:2.0.5")
   testImplementation("org.testcontainers:testcontainers-postgresql:2.0.5")
-  testImplementation("org.testcontainers:testcontainers-oracle-xe:2.0.5")
+  testImplementation("org.testcontainers:testcontainers-oracle-free:2.0.5")
   testRuntimeOnly(libs.ojdbc11)
   testRuntimeOnly(libs.postgresql)
   testRuntimeOnly("org.junit.platform:junit-platform-launcher")

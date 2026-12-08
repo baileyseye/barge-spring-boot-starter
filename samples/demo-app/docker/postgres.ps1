@@ -19,7 +19,7 @@ $DockerArgs = @(
   '--health-timeout', '5s',
   '--health-retries', '20',
   '-v', "${Init}:/docker-entrypoint-initdb.d:ro",
-  'postgres:16-alpine'
+  'postgres:17-alpine'
 )
 docker @DockerArgs | Out-Null
 

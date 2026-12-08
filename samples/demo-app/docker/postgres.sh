@@ -20,7 +20,7 @@ docker run -d \
   --health-timeout 5s \
   --health-retries 20 \
   -v "$PWD/postgres-init:/docker-entrypoint-initdb.d:ro" \
-  postgres:16-alpine >/dev/null
+  postgres:17-alpine >/dev/null
 
 echo "Waiting for PostgreSQL..."
 for ((i = 0; i < 60; i++)); do
