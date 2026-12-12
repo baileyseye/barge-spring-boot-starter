@@ -41,21 +41,21 @@ public class RangeTableLoader {
   private static final long PROGRESS_INTERVAL_NANOS = 1_000_000_000L;
 
   private final BargeMigrationProperties properties;
+  private final ThreadLocal<Boolean> shutdownTimedOut = ThreadLocal.withInitial(() -> false);
   private volatile boolean sharedPoolWarningLogged;
-  private volatile boolean shutdownTimedOut;
 
   public RangeTableLoader(BargeMigrationProperties properties) {
     this.properties = properties;
   }
 
-  /** Returns whether the last range load left workers running after the shutdown timeout. */
+  /** Returns whether the last range load on this thread left workers running after the timeout. */
   public boolean isShutdownTimedOut() {
-    return shutdownTimedOut;
+    return shutdownTimedOut.get();
   }
 
-  /** Clears the shutdown-timeout marker before a new migration starts. */
+  /** Clears the shutdown-timeout marker before a new migration starts on this thread. */
   public void resetShutdownTimeout() {
-    shutdownTimedOut = false;
+    shutdownTimedOut.set(false);
   }
 
   /**
@@ -87,6 +87,11 @@ public class RangeTableLoader {
     int workers = Math.max(properties.getRangeParallelism(), 1);
     warnAboutSharedPool(workers);
     List<Range> ranges = RangeSplitter.split(sourceMin.getAsLong(), sourceMax.getAsLong(), workers);
+
+    if (!writer.supportsChunkReconciliation() && properties.getRetry().getMaxAttempts() > 1) {
+      log.warn("Range load {}: the target writer cannot reconcile retried chunks; "
+        + "chunk retries are disabled", plan.targetTable());
+    }
 
     if (ranges.isEmpty()) {
       return 0;
@@ -198,10 +203,12 @@ public class RangeTableLoader {
     AtomicReference<Throwable> failure,
     AtomicBoolean stopping,
     AtomicLong lastProgress) {
-    long after = properties.isResumeEnabled()
-      ? writer.maxKeyBetween(plan.targetTable(), plan.targetKeyColumn(), range.from(), range.to())
-        .orElseGet(() -> before(range.from()))
+    Long after = properties.isResumeEnabled()
+      ? resumePoint(writer, plan, range)
       : before(range.from());
+    int maxAttempts = writer.supportsChunkReconciliation()
+      ? properties.getRetry().getMaxAttempts()
+      : 1;
 
     try {
       while (!stopping.get() && failure.get() == null) {
@@ -211,10 +218,12 @@ public class RangeTableLoader {
 
         state.checkCancelled();
 
-        long pageAfter = after;
+        Long pageAfter = after;
+        AtomicInteger attempts = new AtomicInteger();
         List<Map<String, Object>> page = retryExecutor.execute(
-          "range chunk of " + plan.targetTable(),
-          () -> readAndWrite(plan, range, pageAfter, reader, writer, transactionTemplate));
+          "range chunk of " + plan.targetTable(), maxAttempts,
+          () -> readAndWrite(plan, range, pageAfter, reader, writer, transactionTemplate,
+            attempts.getAndIncrement()));
 
         if (page.isEmpty()) {
           return;
@@ -238,19 +247,51 @@ public class RangeTableLoader {
     }
   }
 
+  private Long resumePoint(TargetWriter writer, TablePlan plan, Range range) {
+    OptionalLong resume = writer.maxKeyBetween(
+      plan.targetTable(), plan.targetKeyColumn(), range.from(), range.to());
+
+    return resume.isPresent() ? resume.getAsLong() : before(range.from());
+  }
+
   private List<Map<String, Object>> readAndWrite(
     TablePlan plan,
     Range range,
-    long after,
+    Long after,
     RangeRowReader reader,
     TargetWriter writer,
-    TransactionTemplate transactionTemplate) {
+    TransactionTemplate transactionTemplate,
+    int attempt) {
     List<Map<String, Object>> page = reader.readPage(
       plan.sourceTable(), plan.sourceColumns(), plan.sourceKeyColumn(), after, range.to(),
       properties.getChunkSize());
 
     if (page.isEmpty()) {
       return page;
+    }
+
+    Long lastKey = keyOf(page.get(page.size() - 1), plan.sourceKeyColumn());
+
+    if (lastKey == null) {
+      throw new MigrationException("Row of table '" + plan.sourceTable()
+        + "' has no numeric key '" + plan.sourceKeyColumn() + "'");
+    }
+
+    if (attempt > 0 && writer.supportsChunkReconciliation()) {
+      OptionalLong existing = writer.countKeysBetween(
+        plan.targetTable(), plan.targetKeyColumn(), after, lastKey);
+
+      if (existing.isPresent()) {
+        if (existing.getAsLong() == page.size()) {
+          return page;
+        }
+
+        if (existing.getAsLong() != 0) {
+          throw new MigrationException("Retry of range chunk for table '" + plan.targetTable()
+            + "' found " + existing.getAsLong() + " rows in the target instead of 0 or "
+            + page.size());
+        }
+      }
     }
 
     transactionTemplate.executeWithoutResult(status -> {
@@ -323,13 +364,13 @@ public class RangeTableLoader {
 
     try {
       if (!executor.awaitTermination(timeout, TimeUnit.SECONDS)) {
-        shutdownTimedOut = true;
+        shutdownTimedOut.set(true);
         long unfinished = futures.stream().filter(future -> !future.isDone()).count();
         log.error("Range load {}: {} range worker(s) did not stop within {} second(s)",
           table, unfinished, timeout);
       }
     } catch (InterruptedException exception) {
-      shutdownTimedOut = true;
+      shutdownTimedOut.set(true);
       interrupted = true;
       log.error("Interrupted while waiting for range workers of table {}", table);
     } finally {
@@ -352,8 +393,8 @@ public class RangeTableLoader {
       workers, workers + 1);
   }
 
-  private long before(long from) {
-    return from == Long.MIN_VALUE ? Long.MIN_VALUE : from - 1;
+  private Long before(long from) {
+    return from == Long.MIN_VALUE ? null : from - 1;
   }
 
   private ThreadFactory threadFactory(String table) {

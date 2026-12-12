@@ -154,19 +154,19 @@ public class MigrationRunner {
     try {
       auditRepository.create(state.getJobId(), state.getMode(), table);
       MigrationReport report = engine.migrate(state.getJobId(), table, state);
-      auditRepository.complete(state.getJobId(), report);
       state.complete();
+      recordCompletion(state.getJobId(), report);
       metrics.success(report);
 
       return report;
     } catch (MigrationCancelledException exception) {
-      auditRepository.cancel(state.getJobId());
       state.cancel();
+      recordCancellation(state.getJobId(), exception);
       metrics.cancelled();
       throw exception;
     } catch (RuntimeException exception) {
-      auditRepository.fail(state.getJobId(), exception.getMessage());
       state.fail(exception);
+      recordFailure(state.getJobId(), exception);
       metrics.failure();
       throw exception;
     } finally {
@@ -191,14 +191,14 @@ public class MigrationRunner {
       MigrationConflictException conflict = new MigrationConflictException(
         "Migration executor queue is full; retry the job later when running jobs have finished",
         exception);
-      auditRepository.fail(state.getJobId(), conflict.getMessage());
       state.fail(conflict);
+      recordFailure(state.getJobId(), conflict);
       throw conflict;
     } catch (RuntimeException exception) {
       jobs.remove(state.getJobId());
       unregisterActive(state);
-      auditRepository.fail(state.getJobId(), exception.getMessage());
       state.fail(exception);
+      recordFailure(state.getJobId(), exception);
       throw exception;
     }
   }
@@ -206,22 +206,51 @@ public class MigrationRunner {
   private void executeAsync(MigrationJobState state, String table) {
     try {
       MigrationReport report = engine.migrate(state.getJobId(), table, state);
-      auditRepository.complete(state.getJobId(), report);
       state.complete();
+      recordCompletion(state.getJobId(), report);
       metrics.success(report);
     } catch (MigrationCancelledException exception) {
-      auditRepository.cancel(state.getJobId());
       state.cancel();
+      recordCancellation(state.getJobId(), exception);
       metrics.cancelled();
       log.warn("Migration job {} cancelled", state.getJobId());
     } catch (RuntimeException exception) {
-      auditRepository.fail(state.getJobId(), exception.getMessage());
       state.fail(exception);
+      recordFailure(state.getJobId(), exception);
       metrics.failure();
       log.error("Migration job {} failed", state.getJobId(), exception);
     } finally {
       unregisterActive(state);
       cleanup();
+    }
+  }
+
+  private void recordCompletion(String jobId, MigrationReport report) {
+    try {
+      auditRepository.complete(jobId, report);
+    } catch (RuntimeException exception) {
+      log.error("Migration job {} succeeded, but its audit record could not be completed", jobId,
+        exception);
+    }
+  }
+
+  private void recordFailure(String jobId, Throwable failure) {
+    try {
+      auditRepository.fail(jobId, failure.getMessage());
+    } catch (RuntimeException auditFailure) {
+      failure.addSuppressed(auditFailure);
+      log.error("Unable to persist the failed status of migration job {}; "
+        + "the in-memory state is already FAILED", jobId, auditFailure);
+    }
+  }
+
+  private void recordCancellation(String jobId, RuntimeException failure) {
+    try {
+      auditRepository.cancel(jobId);
+    } catch (RuntimeException auditFailure) {
+      failure.addSuppressed(auditFailure);
+      log.error("Unable to persist the cancelled status of migration job {}; "
+        + "the in-memory state is already CANCELLED", jobId, auditFailure);
     }
   }
 

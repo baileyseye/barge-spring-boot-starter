@@ -17,6 +17,7 @@ class OracleToPostgresTypeMapperTest {
     assertThat(mapper.map("NUMBER", Types.NUMERIC, 15, 0)).isEqualTo("bigint");
     assertThat(mapper.map("NUMBER", Types.NUMERIC, 20, 0)).isEqualTo("numeric(20)");
     assertThat(mapper.map("NUMBER", Types.NUMERIC, 12, 2)).isEqualTo("numeric(12,2)");
+    assertThat(mapper.map("NUMBER", Types.NUMERIC, 4, -2)).isEqualTo("numeric(4,-2)");
     assertThat(mapper.map("NUMBER", Types.NUMERIC, 0, 0)).isEqualTo("numeric");
   }
 

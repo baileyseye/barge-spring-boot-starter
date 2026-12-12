@@ -2,6 +2,7 @@ package io.github.baileyseye.migration.core.writer;
 
 import io.github.baileyseye.migration.core.exception.MigrationException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.Blob;
 import java.sql.Clob;
 import java.sql.SQLXML;
@@ -128,7 +129,7 @@ public class CopyValueFormatter {
     }
 
     if (value instanceof Number number) {
-      return number.intValue() == 0 ? "false" : "true";
+      return numericBoolean(number) ? "true" : "false";
     }
 
     String text = value.toString().trim().toLowerCase(Locale.ROOT);
@@ -142,6 +143,28 @@ public class CopyValueFormatter {
     }
 
     throw new MigrationException("Value '" + value + "' cannot be converted to boolean");
+  }
+
+  private boolean numericBoolean(Number number) {
+    if (number instanceof BigDecimal decimal) {
+      return decimal.signum() != 0;
+    }
+
+    if (number instanceof BigInteger integer) {
+      return integer.signum() != 0;
+    }
+
+    if (number instanceof Double || number instanceof Float) {
+      double doubleValue = number.doubleValue();
+
+      if (Double.isNaN(doubleValue)) {
+        throw new MigrationException("NaN cannot be converted to boolean");
+      }
+
+      return doubleValue != 0.0d;
+    }
+
+    return number.longValue() != 0L;
   }
 
   private String readClob(Clob clob) {

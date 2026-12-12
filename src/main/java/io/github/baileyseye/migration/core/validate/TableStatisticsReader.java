@@ -9,6 +9,7 @@ import io.github.baileyseye.migration.core.model.ColumnPlan;
 import io.github.baileyseye.migration.core.model.ColumnStatistics;
 import io.github.baileyseye.migration.core.model.TablePlan;
 import io.github.baileyseye.migration.core.model.TableStatistics;
+import io.github.baileyseye.migration.core.util.TemporalValues;
 import io.github.baileyseye.migration.core.writer.TargetWriter;
 import java.math.BigDecimal;
 import java.sql.Types;
@@ -128,19 +129,16 @@ public class TableStatisticsReader {
         case NUMERIC -> sql
           .append(", SUM(").append(quoted).append(") AS sum_").append(index)
           .append(", MIN(").append(quoted).append(") AS min_").append(index)
-          .append(", MAX(").append(quoted).append(") AS max_").append(index)
-          .append(", COUNT(DISTINCT ").append(quoted).append(") AS dc_").append(index);
+          .append(", MAX(").append(quoted).append(") AS max_").append(index);
         case TEXT -> sql
           .append(", SUM(").append(lengthExpression(column, quoted, source, trimChar))
-          .append(") AS len_").append(index)
-          .append(", COUNT(DISTINCT ").append(quoted).append(") AS dc_").append(index);
+          .append(") AS len_").append(index);
         case TEXT_LOB, BINARY -> sql
           .append(", SUM(").append(lengthExpression(column, quoted, source, trimChar))
           .append(") AS len_").append(index);
-        case DATE, TIMESTAMP, TIME -> sql
+        case DATE, TIMESTAMP, TIME, TIMESTAMP_TZ -> sql
           .append(", MIN(").append(quoted).append(") AS min_").append(index)
-          .append(", MAX(").append(quoted).append(") AS max_").append(index)
-          .append(", COUNT(DISTINCT ").append(quoted).append(") AS dc_").append(index);
+          .append(", MAX(").append(quoted).append(") AS max_").append(index);
         case BOOLEAN -> sql
           .append(", SUM(CASE WHEN ").append(booleanExpression(column, quoted, source))
           .append(" THEN 1 ELSE 0 END) AS bl_").append(index);
@@ -151,9 +149,20 @@ public class TableStatisticsReader {
           // Defensive default for future enum values.
         }
       }
+
+      if (spec.kind() != ComparisonKind.TEXT_LOB && spec.kind() != ComparisonKind.BINARY
+        && spec.kind() != ComparisonKind.BOOLEAN && spec.kind() != ComparisonKind.OTHER) {
+        appendDistinctCount(sql, quoted, index);
+      }
     }
 
     return sql.append(" FROM ").append(qualifiedTable(table, source)).toString();
+  }
+
+  private void appendDistinctCount(StringBuilder sql, String quoted, int index) {
+    if (properties.isValidateDistinctCounts()) {
+      sql.append(", COUNT(DISTINCT ").append(quoted).append(") AS dc_").append(index);
+    }
   }
 
   private String lengthExpression(
@@ -165,7 +174,7 @@ public class TableStatisticsReader {
       return "DBMS_LOB.GETLENGTH(" + quoted + ")";
     }
 
-    if (trimChar && isChar(column)) {
+    if (trimChar) {
       return "LENGTH(RTRIM(" + quoted + "))";
     }
 
@@ -431,7 +440,7 @@ public class TableStatisticsReader {
 
   private String timestampValue(Object value) {
     if (value instanceof java.sql.Timestamp timestamp) {
-      return timestamp.toLocalDateTime().toString();
+      return TemporalValues.roundToMicros(timestamp.toLocalDateTime()).toString();
     }
 
     if (value instanceof java.sql.Date date) {
@@ -439,11 +448,12 @@ public class TableStatisticsReader {
     }
 
     if (value instanceof LocalDateTime dateTime) {
-      return dateTime.toString();
+      return TemporalValues.roundToMicros(dateTime).toString();
     }
 
     if (value instanceof OffsetDateTime dateTime) {
-      return dateTime.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime().toString();
+      return TemporalValues.roundToMicros(
+        dateTime.withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime()).toString();
     }
 
     return value.toString();
@@ -451,19 +461,19 @@ public class TableStatisticsReader {
 
   private String instantValue(Object value) {
     if (value instanceof OffsetDateTime dateTime) {
-      return dateTime.toInstant().toString();
+      return TemporalValues.roundToMicros(dateTime.toInstant()).toString();
     }
 
     if (value instanceof java.sql.Timestamp timestamp) {
-      return timestamp.toInstant().toString();
+      return TemporalValues.roundToMicros(timestamp.toInstant()).toString();
     }
 
     if (value instanceof java.util.Date date) {
-      return date.toInstant().toString();
+      return TemporalValues.roundToMicros(date.toInstant()).toString();
     }
 
     if (value instanceof LocalDateTime dateTime) {
-      return dateTime.toInstant(ZoneOffset.UTC).toString();
+      return TemporalValues.roundToMicros(dateTime.toInstant(ZoneOffset.UTC)).toString();
     }
 
     return value.toString();

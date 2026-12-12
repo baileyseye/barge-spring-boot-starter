@@ -1,6 +1,7 @@
 package io.github.baileyseye.migration.core.reader;
 
 import io.github.baileyseye.migration.config.BargeMigrationProperties;
+import io.github.baileyseye.migration.core.exception.MigrationConfigurationException;
 import io.github.baileyseye.migration.core.exception.MigrationException;
 import io.github.baileyseye.migration.core.exception.SourceAccessException;
 import io.github.baileyseye.migration.core.util.ReflectionMethods;
@@ -125,6 +126,17 @@ public class OracleRowReader implements RangeRowReader {
     long afterKey,
     long maxKeyInclusive,
     int limit) {
+    return readPage(table, columns, keyColumn, Long.valueOf(afterKey), maxKeyInclusive, limit);
+  }
+
+  @Override
+  public List<Map<String, Object>> readPage(
+    String table,
+    List<String> columns,
+    String keyColumn,
+    Long afterKey,
+    long maxKeyInclusive,
+    int limit) {
     if (columns.isEmpty()) {
       return List.of();
     }
@@ -135,21 +147,59 @@ public class OracleRowReader implements RangeRowReader {
       .reduce((left, right) -> left + ", " + right)
       .orElseThrow();
     String key = quote(keyColumn);
-
+    String lowerBound = afterKey == null ? "" : key + " > ? AND ";
     String sql = "SELECT * FROM (SELECT " + selected + " FROM " + qualifiedTable(table)
-      + " WHERE " + key + " > ? AND " + key + " <= ? ORDER BY " + key
+      + " WHERE " + lowerBound + key + " <= ? ORDER BY " + key
       + ") WHERE ROWNUM <= ?";
+    Object[] arguments = afterKey == null
+      ? new Object[]{maxKeyInclusive, safeLimit}
+      : new Object[]{afterKey, maxKeyInclusive, safeLimit};
+    long maxPageBytes = properties.getMaxLobPageBytes();
+    long[] pageBytes = {0};
 
     try {
       List<Map<String, Object>> rows = jdbcTemplate.query(
-        sql, (resultSet, ignored) -> readRow(resultSet, columns, true),
-        afterKey, maxKeyInclusive, safeLimit);
+        sql, (resultSet, ignored) -> {
+          Map<String, Object> row = readRow(resultSet, columns, true);
+
+          if (maxPageBytes > 0) {
+            pageBytes[0] += estimateRowBytes(row);
+
+            if (pageBytes[0] > maxPageBytes) {
+              throw new MigrationConfigurationException("Parallel range page of table '" + table
+                + "' exceeds max-lob-page-bytes=" + maxPageBytes
+                + "; reduce chunk-size or range-parallelism, or load this table as a single stream");
+            }
+          }
+
+          return row;
+        }, arguments);
 
       return rows == null ? new ArrayList<>() : rows;
     } catch (RuntimeException exception) {
+      if (exception instanceof MigrationConfigurationException) {
+        throw exception;
+      }
+
       throw new SourceAccessException(
         "Unable to read Oracle table '" + table + "' inside a key range", exception);
     }
+  }
+
+  private long estimateRowBytes(Map<String, Object> row) {
+    long bytes = 0;
+
+    for (Object value : row.values()) {
+      if (value instanceof byte[] binary) {
+        bytes += binary.length;
+      } else if (value instanceof CharSequence text) {
+        bytes += (long) text.length() * 2;
+      } else if (value != null) {
+        bytes += 64;
+      }
+    }
+
+    return bytes;
   }
 
   private Map<String, Object> readRow(ResultSet resultSet, List<String> columns) throws SQLException {

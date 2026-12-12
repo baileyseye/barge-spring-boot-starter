@@ -8,6 +8,7 @@ import io.github.baileyseye.migration.core.model.ColumnMetadata;
 import io.github.baileyseye.migration.core.model.ColumnPlan;
 import io.github.baileyseye.migration.core.model.TablePlan;
 import io.github.baileyseye.migration.core.util.ReflectionMethods;
+import io.github.baileyseye.migration.core.util.TemporalValues;
 import io.github.baileyseye.migration.core.writer.CopyValueFormatter;
 import io.github.baileyseye.migration.core.writer.TargetWriter;
 import java.io.IOException;
@@ -217,7 +218,7 @@ public class TableChecksumReader {
     if (spec.kind() == FieldKind.TIMESTAMP_TZ) {
       Instant instant = instant(value);
       String text = instant != null
-        ? instant.toString()
+        ? TemporalValues.roundToMicros(instant).toString()
         : formatter.format(value, spec.target().typeName());
 
       return text.getBytes(StandardCharsets.UTF_8);
@@ -244,7 +245,7 @@ public class TableChecksumReader {
     if (spec.kind() == FieldKind.TIMESTAMP) {
       LocalDateTime dateTime = dateTime(value);
       String text = dateTime != null
-        ? dateTime.toString()
+        ? TemporalValues.roundToMicros(dateTime).toString()
         : formatter.format(value, spec.target().typeName());
 
       return text.getBytes(StandardCharsets.UTF_8);

@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.io.Reader;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -169,6 +170,35 @@ public class PostgresTargetWriter implements TargetWriter {
   }
 
   @Override
+  public boolean supportsChunkReconciliation() {
+    return true;
+  }
+
+  @Override
+  public OptionalLong countKeysBetween(
+    String table,
+    String column,
+    Long fromExclusive,
+    long toInclusive) {
+    String columnName = identifier(column);
+    String lowerBound = fromExclusive == null ? "" : quote(columnName) + " > ? AND ";
+    String sql = "SELECT COUNT(*) FROM " + qualifiedTable(table)
+      + " WHERE " + lowerBound + quote(columnName) + " <= ?";
+    Object[] arguments = fromExclusive == null
+      ? new Object[]{toInclusive}
+      : new Object[]{fromExclusive, toInclusive};
+
+    try {
+      Long count = jdbcTemplate.queryForObject(sql, Long.class, arguments);
+
+      return OptionalLong.of(count == null ? 0L : count);
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to count rows of table '" + table
+        + "' between keys", exception);
+    }
+  }
+
+  @Override
   public void vacuum(String table) {
     if (TransactionSynchronizationManager.isActualTransactionActive()) {
       throw new MigrationConfigurationException("VACUUM must run outside a transaction. "
@@ -284,22 +314,92 @@ public class PostgresTargetWriter implements TargetWriter {
 
     for (SequenceColumn column : columns) {
       OptionalLong max = maxKey(table, column.columnName());
-      long next = max.isPresent() ? max.getAsLong() + 1 : 1;
 
-      if (column.identity()) {
-        jdbcTemplate.execute("ALTER TABLE " + qualifiedTable(table)
-          + " ALTER COLUMN " + quote(column.columnName()) + " RESTART WITH " + next);
+      if (max.isEmpty()) {
         continue;
+      }
+
+      if (max.getAsLong() == Long.MAX_VALUE) {
+        throw new MigrationConfigurationException("MAX(" + column.columnName() + ") of table '"
+          + table + "' is Long.MAX_VALUE; the sequence cannot be advanced. "
+          + "Set it manually before the application starts.");
       }
 
       String sequence = serialSequence(table, column.columnName());
 
-      if (sequence == null) {
+      if (sequence == null || sequence.isBlank()) {
         continue;
       }
 
-      jdbcTemplate.queryForObject("SELECT setval(?::regclass, ?, false)", Long.class, sequence, next);
+      SequenceState state = sequenceState(sequence);
+      BigInteger next = nextSequenceValue(max.getAsLong(), state, sequence);
+
+      if (next.compareTo(BigInteger.valueOf(state.maxValue())) > 0) {
+        throw new MigrationConfigurationException("MAX(" + column.columnName() + ") of table '"
+          + table + "' requires sequence value " + next + ", which exceeds the maximum of '"
+          + sequence + "' (" + state.maxValue() + "). Set it manually before the application starts.");
+      }
+
+      if (next.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
+        throw new MigrationConfigurationException("MAX(" + column.columnName() + ") of table '"
+          + table + "' is Long.MAX_VALUE; the sequence '" + sequence
+          + "' cannot be advanced. Set it manually before the application starts.");
+      }
+
+      long nextValue = next.longValueExact();
+      long currentValue = state.lastValue() == null ? state.startValue() : state.lastValue();
+
+      if (currentValue >= nextValue) {
+        continue;
+      }
+
+      if (nextValue < state.minValue()) {
+        jdbcTemplate.execute("ALTER SEQUENCE " + sequence + " MINVALUE " + nextValue);
+      }
+
+      jdbcTemplate.execute("ALTER SEQUENCE " + sequence + " RESTART WITH " + nextValue);
     }
+  }
+
+  private SequenceState sequenceState(String sequence) {
+    try {
+      Long lastValue = jdbcTemplate.queryForObject(
+        "SELECT last_value FROM " + sequence, Long.class);
+
+      return jdbcTemplate.queryForObject(
+        "SELECT s.start_value, s.min_value, s.max_value, s.increment_by"
+          + " FROM pg_sequences s"
+          + " WHERE to_regclass(?) = to_regclass(format('%I.%I', s.schemaname, s.sequencename))",
+        (resultSet, rowNumber) -> new SequenceState(
+          lastValue,
+          resultSet.getLong("start_value"),
+          resultSet.getLong("min_value"),
+          resultSet.getLong("max_value"),
+          resultSet.getLong("increment_by")),
+        sequence);
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to read the sequence state of '" + sequence + "'",
+        exception);
+    }
+  }
+
+  private BigInteger nextSequenceValue(long maximum, SequenceState state, String sequence) {
+    if (state.increment() <= 0) {
+      throw new MigrationConfigurationException("Sequence '" + sequence
+        + "' has a non-positive increment (" + state.increment()
+        + "); automatic sequence restart is not supported");
+    }
+
+    BigInteger increment = BigInteger.valueOf(state.increment());
+    BigInteger steps = BigInteger.valueOf(maximum)
+      .subtract(BigInteger.valueOf(state.startValue()))
+      .add(BigInteger.ONE)
+      .max(BigInteger.ZERO)
+      .add(increment)
+      .subtract(BigInteger.ONE)
+      .divide(increment);
+
+    return BigInteger.valueOf(state.startValue()).add(steps.multiply(increment));
   }
 
   @Override
@@ -695,5 +795,13 @@ public class PostgresTargetWriter implements TargetWriter {
   }
 
   private record SequenceColumn(String columnName, boolean identity) {
+  }
+
+  private record SequenceState(
+    Long lastValue,
+    long startValue,
+    long minValue,
+    long maxValue,
+    long increment) {
   }
 }

@@ -27,4 +27,25 @@ public interface RangeRowReader extends RowReader {
     long maxKeyInclusive,
     int limit
   );
+
+  /**
+   * Reads up to {@code limit} rows inside {@code (afterKey, maxKeyInclusive]} ordered by key.
+   *
+   * <p>A {@code null} {@code afterKey} means that the range has no lower bound, which is required
+   * for the first range when the source contains {@link Long#MIN_VALUE}. The default implementation
+   * keeps third-party readers source-compatible by mapping {@code null} to {@code Long.MIN_VALUE};
+   * implement this overload to handle the minimum key correctly.
+   *
+   * @since 0.4.0
+   */
+  default List<Map<String, Object>> readPage(
+    String table,
+    List<String> columns,
+    String keyColumn,
+    Long afterKey,
+    long maxKeyInclusive,
+    int limit) {
+    return readPage(table, columns, keyColumn,
+      afterKey == null ? Long.MIN_VALUE : afterKey, maxKeyInclusive, limit);
+  }
 }

@@ -339,8 +339,10 @@ public class BargeMigrationAutoConfiguration {
   @Bean
   @ConditionalOnMissingBean
   @ConditionalOnProperty(prefix = "barge.migration.bootstrap", name = "enabled", matchIfMissing = true)
-  public MigrationAuditBootstrap migrationAuditBootstrap(MigrationAuditRepository repository) {
-    return new MigrationAuditBootstrap(repository);
+  public MigrationAuditBootstrap migrationAuditBootstrap(
+    MigrationAuditRepository repository,
+    BargeMigrationProperties properties) {
+    return new MigrationAuditBootstrap(repository, properties);
   }
 
   @Bean

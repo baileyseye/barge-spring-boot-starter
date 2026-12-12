@@ -5,15 +5,19 @@ import io.github.baileyseye.migration.core.exception.TargetAccessException;
 import io.github.baileyseye.migration.core.model.JobStatus;
 import io.github.baileyseye.migration.core.model.MigrationReport;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Durable job registry stored in the PostgreSQL target database. */
 public class MigrationAuditRepository {
 
+  private static final Logger log = LoggerFactory.getLogger(MigrationAuditRepository.class);
   private static final int SCHEMA_VERSION = 1;
 
   private final JdbcTemplate jdbcTemplate;
@@ -109,6 +113,39 @@ public class MigrationAuditRepository {
     jdbcTemplate.update("INSERT INTO " + schemaTable
       + " (id, version) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version",
       SCHEMA_VERSION);
+  }
+
+  /**
+   * Marks RUNNING jobs whose last progress update is older than {@code staleAfter} as FAILED.
+   * Called at startup so a job left behind by a crashed process no longer looks active.
+   *
+   * @return number of rows updated
+   * @since 0.4.0
+   */
+  public int recoverStaleJobs(Duration staleAfter) {
+    ensureTable();
+
+    Instant now = Instant.now();
+    Instant threshold = now.minus(staleAfter);
+
+    try {
+      int updated = jdbcTemplate.update(
+        "UPDATE " + qualifiedTable()
+          + " SET status = ?, error_message = COALESCE(error_message, ?),"
+          + " finished_at = COALESCE(finished_at, ?), updated_at = ?"
+          + " WHERE status = ? AND updated_at < ?",
+        JobStatus.FAILED.name(), "stale: no progress since " + threshold,
+        Timestamp.from(now), Timestamp.from(now), JobStatus.RUNNING.name(),
+        Timestamp.from(threshold));
+
+      if (updated > 0) {
+        log.warn("Marked {} stale RUNNING migration job(s) as FAILED", updated);
+      }
+
+      return updated;
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to recover stale migration job records", exception);
+    }
   }
 
   public void create(String jobId, String mode, String requestedTable) {

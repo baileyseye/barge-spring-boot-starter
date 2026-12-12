@@ -10,7 +10,8 @@ plugins {
 }
 
 group = "io.github.baileyseye"
-version = providers.gradleProperty("releaseVersion").orNull ?: "0.3.2-SNAPSHOT"
+version = providers.gradleProperty("releaseVersion").orNull
+  ?: providers.gradleProperty("version").getOrElse("0.4.0")
 description = "Barge Spring Boot Starter"
 
 java {

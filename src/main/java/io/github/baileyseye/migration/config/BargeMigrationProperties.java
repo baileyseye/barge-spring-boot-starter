@@ -26,6 +26,15 @@ public class BargeMigrationProperties implements InitializingBean {
   /** Number of rows read from Oracle and written to PostgreSQL per chunk. */
   private int chunkSize = 5_000;
 
+  /**
+   * Maximum estimated size of one materialized parallel range page in bytes. {@code 0} disables
+   * the limit. This guards {@code range-parallelism > 1} against out-of-memory errors when a chunk
+   * contains large LOB values.
+   *
+   * @since 0.4.0
+   */
+  private long maxLobPageBytes = 64L * 1024 * 1024;
+
   /** Number of worker threads used for asynchronous jobs. */
   private int parallelism = 1;
 
@@ -111,6 +120,14 @@ public class BargeMigrationProperties implements InitializingBean {
   /** Fail the job when validation finds a mismatch. */
   private boolean failOnValidationMismatch = true;
 
+  /**
+   * Include {@code COUNT(DISTINCT column)} in aggregate validation. Disable it for very wide tables
+   * where the distinct counts cost more than the extra assurance.
+   *
+   * @since 0.4.0
+   */
+  private boolean validateDistinctCounts = true;
+
   /** Run {@code ANALYZE} on target tables after loading them. */
   private boolean analyzeAfterLoad = true;
 
@@ -160,6 +177,7 @@ public class BargeMigrationProperties implements InitializingBean {
   public void afterPropertiesSet() {
     require(chunkSize >= 1, "barge.migration.chunk-size must be >= 1");
     require(fetchSize >= 1, "barge.migration.fetch-size must be >= 1");
+    require(maxLobPageBytes >= 0, "barge.migration.max-lob-page-bytes must be >= 0");
     require(parallelism >= 1, "barge.migration.parallelism must be >= 1");
     require(shutdownTimeoutSeconds >= 0,
       "barge.migration.shutdown-timeout-seconds must be >= 0");
@@ -187,6 +205,8 @@ public class BargeMigrationProperties implements InitializingBean {
       "barge.migration.audit.table-name must not be empty");
     require(audit.getTableName().trim().length() <= 55,
       "barge.migration.audit.table-name must be at most 55 characters");
+    require(audit.getStaleAfter() != null && !audit.getStaleAfter().isNegative(),
+      "barge.migration.audit.stale-after must be >= 0");
 
     if (target.getUrl() != null && !target.getUrl().isBlank()) {
       require(rangeParallelism <= source.getMaxPoolSize(),
@@ -220,6 +240,14 @@ public class BargeMigrationProperties implements InitializingBean {
 
   public void setChunkSize(int chunkSize) {
     this.chunkSize = chunkSize;
+  }
+
+  public long getMaxLobPageBytes() {
+    return maxLobPageBytes;
+  }
+
+  public void setMaxLobPageBytes(long maxLobPageBytes) {
+    this.maxLobPageBytes = maxLobPageBytes;
   }
 
   public int getParallelism() {
@@ -348,6 +376,14 @@ public class BargeMigrationProperties implements InitializingBean {
 
   public void setFailOnValidationMismatch(boolean failOnValidationMismatch) {
     this.failOnValidationMismatch = failOnValidationMismatch;
+  }
+
+  public boolean isValidateDistinctCounts() {
+    return validateDistinctCounts;
+  }
+
+  public void setValidateDistinctCounts(boolean validateDistinctCounts) {
+    this.validateDistinctCounts = validateDistinctCounts;
   }
 
   public boolean isAnalyzeAfterLoad() {
@@ -767,12 +803,43 @@ public class BargeMigrationProperties implements InitializingBean {
      */
     private String tableName = "migration_job";
 
+    /**
+     * Mark jobs that stayed {@code RUNNING} without progress for {@code stale-after} as
+     * {@code FAILED} during startup. This cleans up records left by a crashed process.
+     *
+     * @since 0.4.0
+     */
+    private boolean recoverStaleJobs = true;
+
+    /**
+     * Age after which a {@code RUNNING} audit record is considered stale. Default: 24 hours.
+     *
+     * @since 0.4.0
+     */
+    private Duration staleAfter = Duration.ofHours(24);
+
     public String getTableName() {
       return tableName;
     }
 
     public void setTableName(String tableName) {
       this.tableName = tableName;
+    }
+
+    public boolean isRecoverStaleJobs() {
+      return recoverStaleJobs;
+    }
+
+    public void setRecoverStaleJobs(boolean recoverStaleJobs) {
+      this.recoverStaleJobs = recoverStaleJobs;
+    }
+
+    public Duration getStaleAfter() {
+      return staleAfter;
+    }
+
+    public void setStaleAfter(Duration staleAfter) {
+      this.staleAfter = staleAfter;
     }
   }
 

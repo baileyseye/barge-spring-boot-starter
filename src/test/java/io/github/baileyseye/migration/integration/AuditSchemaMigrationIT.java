@@ -9,6 +9,9 @@ import io.github.baileyseye.migration.job.MigrationAuditRepository;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -86,6 +89,34 @@ class AuditSchemaMigrationIT {
     assertThatThrownBy(() -> new MigrationAuditRepository(jdbcTemplate, properties()).ensureTable())
       .isInstanceOf(TargetAccessException.class)
       .hasMessageContaining("newer");
+  }
+
+  @Test
+  void marksOnlyStaleRunningJobsAsFailed() {
+    JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource());
+    MigrationAuditRepository repository = new MigrationAuditRepository(jdbcTemplate, properties());
+    repository.ensureTable();
+    Instant now = Instant.now();
+    insertJob(jdbcTemplate, "stale", now.minus(Duration.ofHours(2)));
+    insertJob(jdbcTemplate, "active", now);
+
+    int updated = repository.recoverStaleJobs(Duration.ofHours(1));
+
+    assertThat(updated).isEqualTo(1);
+    assertThat(status(jdbcTemplate, "stale")).isEqualTo("FAILED");
+    assertThat(status(jdbcTemplate, "active")).isEqualTo("RUNNING");
+  }
+
+  private void insertJob(JdbcTemplate jdbcTemplate, String jobId, Instant updatedAt) {
+    jdbcTemplate.update(
+      "INSERT INTO migration_job (job_id, mode, status, tables_completed, rows_loaded,"
+        + " started_at, updated_at) VALUES (?, 'initial-load', 'RUNNING', 0, 0, ?, ?)",
+      jobId, Timestamp.from(updatedAt), Timestamp.from(updatedAt));
+  }
+
+  private String status(JdbcTemplate jdbcTemplate, String jobId) {
+    return jdbcTemplate.queryForObject(
+      "SELECT status FROM migration_job WHERE job_id = ?", String.class, jobId);
   }
 
   private BargeMigrationProperties properties() {

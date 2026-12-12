@@ -60,6 +60,10 @@ public class OracleToPostgresTypeMapper {
   }
 
   private String mapNumber(int precision, int scale) {
+    if (scale < 0) {
+      return "numeric(" + positive(precision, 38) + "," + scale + ")";
+    }
+
     if (scale > 0) {
       int safePrecision = positive(precision, 38);
 

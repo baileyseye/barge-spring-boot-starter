@@ -53,6 +53,24 @@ class CopyValueFormatterTest {
   }
 
   @Test
+  void numericBooleansUseTheWholeValueInsteadOfIntValue() {
+    assertThat(formatter.format(0.5d, "boolean")).isEqualTo("\"true\"");
+    assertThat(formatter.format(4_294_967_296L, "boolean")).isEqualTo("\"true\"");
+    assertThat(formatter.format(new BigDecimal("0.0000000001"), "boolean")).isEqualTo("\"true\"");
+    assertThat(formatter.format(-1, "boolean")).isEqualTo("\"true\"");
+    assertThat(formatter.format(-0.0d, "boolean")).isEqualTo("\"false\"");
+    assertThat(formatter.format(Double.POSITIVE_INFINITY, "boolean")).isEqualTo("\"true\"");
+    assertThat(formatter.toJdbcValue(0.5d, "boolean")).isEqualTo(Boolean.TRUE);
+  }
+
+  @Test
+  void nanCannotBeConvertedToBoolean() {
+    assertThatThrownBy(() -> formatter.format(Double.NaN, "boolean"))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("NaN");
+  }
+
+  @Test
   void jdbcValuesConvertOracleNumericFlagsForBooleanColumns() {
     assertThat(formatter.toJdbcValue(1, "boolean")).isEqualTo(Boolean.TRUE);
     assertThat(formatter.toJdbcValue(BigDecimal.ZERO, "bool")).isEqualTo(Boolean.FALSE);

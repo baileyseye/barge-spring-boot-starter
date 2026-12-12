@@ -32,7 +32,7 @@ PostgreSQL tables by name, streams rows in chunks, writes them with `COPY`, vali
 statistics and records every job in the `migration_job` audit table.
 
 ```
-io.github.baileyseye:barge-spring-boot-starter:0.3.2
+io.github.baileyseye:barge-spring-boot-starter:0.4.0
 ```
 
 ## Features
@@ -71,11 +71,13 @@ The built-in reader supports the Oracle types listed above. Values are compared 
   stores `char(n)` without trailing blanks.
 - `RAW` and `BLOB` are compared as bytes; `CLOB` is compared as UTF-8 text.
 - `TIMESTAMP WITH TIME ZONE` is compared as an instant, independent of the JDBC session time zone.
+- `TIMESTAMP` values are compared at PostgreSQL precision: nanoseconds from Oracle `TIMESTAMP(9)` are
+  rounded to microseconds on both sides, so a successful load does not fail validation only because
+  PostgreSQL rounded the value.
 - `INTERVAL DAY TO SECOND` and `INTERVAL YEAR TO MONTH` are compared by normalized duration/period.
 - An Oracle `DATE` mapped to a PostgreSQL `date` is loaded and compared at date precision. Oracle
-  `DATE` also carries a time component, so map it to `timestamp` (for example with a column type
-  override or a custom mapper) when the time must be preserved; the checksum then compares the full
-  timestamp.
+  `DATE` also carries a time component, so map it to `timestamp` (for example with a column
+  definition) when the time must be preserved; the checksum then compares the full timestamp.
 
 The following Oracle types are rejected during planning rather than failing in the middle of a
 load:
@@ -95,7 +97,7 @@ load:
 Gradle:
 
 ```kotlin
-implementation("io.github.baileyseye:barge-spring-boot-starter:0.3.2")
+implementation("io.github.baileyseye:barge-spring-boot-starter:0.4.0")
 ```
 
 Maven:
@@ -104,7 +106,7 @@ Maven:
 <dependency>
   <groupId>io.github.baileyseye</groupId>
   <artifactId>barge-spring-boot-starter</artifactId>
-  <version>0.3.2</version>
+  <version>0.4.0</version>
 </dependency>
 ```
 
@@ -265,6 +267,7 @@ All properties are under `barge.migration`.
 |---|---|---|
 | `enabled` | `true` | Master switch for the whole starter |
 | `chunk-size` | `5000` | Rows per read/write chunk |
+| `max-lob-page-bytes` | `67108864` | Approximate memory budget for one materialized parallel range page; `0` disables the guard |
 | `parallelism` | `1` | Worker threads for async jobs |
 | `shutdown-timeout-seconds` | `30` | How long shutdown and range-worker cleanup after a failure wait |
 | `range-load-timeout-seconds` | `0` | Maximum wait for all ranges of one table; `0` means no limit |
@@ -281,6 +284,7 @@ All properties are under `barge.migration`.
 | `range-parallelism` | `1` | Parallel key ranges per table; `1` keeps a single stream |
 | `validate-after-load` | `true` | Compare source and target aggregates |
 | `validate-checksums` | `true` | Compare full-table SHA-256 multiset checksums (full scan of both sides) |
+| `validate-distinct-counts` | `true` | Include `COUNT(DISTINCT column)` in aggregate validation |
 | `validate-sequences` | `true` | Verify identity/sequence `last_value >= MAX(column)` |
 | `fail-on-validation-mismatch` | `true` | Fail the job when validation differs |
 | `analyze-after-load` | `true` | Run `ANALYZE` on every loaded table |
@@ -306,7 +310,7 @@ All properties are under `barge.migration`.
 | `target.max-pool-size` | `5` | Target pool size |
 | `target.min-idle` | `1` | Target pool minimum idle |
 | `target.connection-timeout` | `30000` | Target pool timeout, ms |
-| `retry.max-attempts` | `3` | Attempts per chunk; only transient SQLState 08/40/53 and transient data-access errors are retried |
+| `retry.max-attempts` | `3` | Attempts per chunk; keyset chunks are reconciled by target key count, tables without a numeric PK use one attempt |
 | `retry.initial-backoff` | `500ms` | Initial retry pause |
 | `retry.max-backoff` | `5s` | Maximum retry pause |
 | `run-on-startup.enabled` | `false` | Start a job on `ApplicationReadyEvent` |
@@ -314,6 +318,8 @@ All properties are under `barge.migration`.
 | `run-on-startup.exit-after-completion` | `false` | Run synchronously, close the context and `System.exit(0/1)` |
 | `bootstrap.enabled` | `true` | Create the audit table on startup |
 | `audit.table-name` | `migration_job` | Audit table name in the target schema; the version table is `<name>_schema` |
+| `audit.recover-stale-jobs` | `true` | Mark abandoned `RUNNING` audit records as `FAILED` on startup |
+| `audit.stale-after` | `24h` | Age after which a `RUNNING` audit record is considered abandoned |
 | `lock.enabled` | `true` | PostgreSQL session-level advisory migration lock (requires session pooling or a direct connection) |
 | `lock.key` | `7346287123456789` | Advisory lock key, identical on all instances |
 
@@ -342,6 +348,12 @@ still write to the same tables; the SCN check is the only global signal, and it 
 default. For a strict initial load, set `source-guard.fail-on-scn-change=true` and make sure the
 source schema is the only writer. The starter logs a one-time warning when these two settings are
 combined in the loose configuration.
+
+The guard is a safety check, not a replacement for a real downtime window. It queries `V$SESSION`
+on the current instance, so an `INACTIVE` session with an open transaction and sessions on other RAC
+instances are not detected. The SCN is captured for comparison only; the reader does not perform a
+flashback/`AS OF SCN` consistent read. Stop all source writers (or use `fail-on-scn-change=true` with
+a strict runbook) before relying on the result.
 
 When capturing the SCN, the guard first calls `DBMS_FLASHBACK.GET_SYSTEM_CHANGE_NUMBER`, then falls
 back to `SELECT CURRENT_SCN FROM V$DATABASE`. If both fail and `source-guard.require-scn=false` (the
@@ -457,6 +469,17 @@ DataSource is shared, these pool checks are skipped; a parallel load logs a warn
 instead. Progress and audit updates are throttled to about one write per second, so reported progress
 and ETA are approximate.
 
+Parallel ranges materialize each page in memory before the source connection is released. Large LOBs
+can therefore multiply memory by `range-parallelism` and `chunk-size`. `max-lob-page-bytes` (default
+64 MB) fails the page with an actionable error instead of risking an `OutOfMemoryError`; reduce
+`chunk-size`/`range-parallelism` or load LOB-heavy tables as a single stream (`range-parallelism: 1`).
+
+Chunk retries are reconciled for numeric-key tables: before a retry writes again, the writer counts
+rows in `(after, lastKey]` on the target. If the previous attempt committed but the client lost the
+commit response, the retry skips the duplicate write. Tables without a single numeric primary key
+and custom writers that do not implement `TargetWriter.countKeysBetween` use one attempt, because a
+blind retry would not be idempotent.
+
 Normal range loading is **not** bounded by `shutdown-timeout-seconds`: a slow but progressing table is
 allowed to finish. Set `range-load-timeout-seconds` to a positive value if you want a hard upper bound
 on all ranges of one table; the default `0` means no limit. `shutdown-timeout-seconds` only bounds the
@@ -475,12 +498,21 @@ writer is at or above `MAX(column)`. A table is skipped when it has no sequence-
 when the configured writer does not expose sequence values. Set `validate-sequences=false` to
 disable the check; checksum validation is independent and can stay enabled.
 
+Sequence restart only moves a sequence forward. It never rewinds a sequence that is already ahead,
+and an empty table leaves the sequence untouched. Negative keys are safe with the default sequence
+start: the sequence can continue at `1` because that is already above the loaded maximum. A
+`MAX(column)` of `Long.MAX_VALUE` (or a value beyond the sequence's maximum) fails the job with an
+actionable message instead of overflowing; set the sequence manually in that case.
+
 ## Migration behavior
 
 - Target tables must be empty unless `truncate-before-load` or `resume-enabled` is set.
 - Rows are inserted; `COPY` is used when PostgreSQL JDBC is present, and the number of copied rows is
   compared with the chunk size. Without the PostgreSQL driver the writer falls back to JDBC batch
   inserts and verifies the real update counts returned by the driver.
+- Each chunk is committed in its own target transaction. Validation runs after all chunks, so a job
+  that fails validation or is cancelled after loading leaves already committed rows in the target;
+  use `truncate-before-load`/`resume-enabled` and a clean target for a retry.
 - Without a connection pool on the classpath, the starter logs a warning and falls back to
   `DriverManagerDataSource`; every chunk then opens a new physical connection. Add
   `spring-boot-starter-jdbc` or another pooled `DataSource` in production.
@@ -553,7 +585,7 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
         - name: barge
-          image: registry.example.com/barge-runner:0.3.2
+          image: registry.example.com/barge-runner:0.4.0
           envFrom:
             - secretRef:
                 name: barge-secrets      # SOURCE_URL, SOURCE_USER, SOURCE_PASSWORD
@@ -664,20 +696,6 @@ type to replace it:
 @Configuration
 class MigrationOverrides {
 
-  /** Custom type mapping. */
-  @Bean
-  OracleToPostgresTypeMapper oracleToPostgresTypeMapper() {
-    return new OracleToPostgresTypeMapper() {
-      @Override
-      public String map(ColumnMetadata column) {
-        if ("JSON_DOC".equalsIgnoreCase(column.name())) {
-          return "jsonb";
-        }
-        return super.map(column);
-      }
-    };
-  }
-
   /** Custom source metadata (for example, a restricted catalog view). */
   @Bean
   MetadataProvider metadataProvider(DataSource oracleSourceDataSource,
@@ -688,10 +706,13 @@ class MigrationOverrides {
 }
 ```
 
-Replaceable types: `OracleToPostgresTypeMapper`, `MetadataProvider`, `RowReader`, `TargetWriter`,
-`TablePlanner`, `MigrationValidator`, `OracleSourceGuard`, `ChunkRetryExecutor`,
-`MigrationAuditRepository`, `MigrationEngine`, `MigrationRunner`, and `TaskExecutor` named
-`migrationJobExecutor`.
+Replaceable types: `MetadataProvider`, `RowReader`, `TargetWriter`, `TablePlanner`,
+`MigrationValidator`, `OracleSourceGuard`, `ChunkRetryExecutor`, `MigrationAuditRepository`,
+`MigrationEngine`, `MigrationRunner`, and `TaskExecutor` named `migrationJobExecutor`.
+
+`OracleToPostgresTypeMapper` is a standalone helper for generating DDL from Oracle metadata. It is
+not consulted by the data pipeline, because target tables must already exist; overriding that bean
+does not change a migration.
 
 ## Audit table
 
@@ -717,7 +738,9 @@ CREATE TABLE IF NOT EXISTS migration_job (
 The table name is configurable with `barge.migration.audit.table-name` (default `migration_job`);
 the schema-version table is `<table-name>_schema`. Startup applies idempotent
 `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` upgrades, so an audit table created by an older version
-remains usable. A version newer than the starter supports fails with a clear error instead of writing
+remains usable. With `audit.recover-stale-jobs=true` (default), startup marks `RUNNING` rows whose
+`updated_at` is older than `audit.stale-after` (default 24 hours) as `FAILED`, so a crashed process
+does not leave a permanently active-looking job. A version newer than the starter supports fails with a clear error instead of writing
 into an unknown schema. When `bootstrap.enabled=false`, create both tables (using the DDL above with
 the configured name) before the first run.
 

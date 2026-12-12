@@ -76,6 +76,14 @@ class TypeMatrixIT {
         + "2.25d,"
         + "INTERVAL '1 02:03:04.123456' DAY TO SECOND,"
         + "INTERVAL '1-2' YEAR TO MONTH)");
+      statement.execute("CREATE TABLE app_precision ("
+        + "id NUMBER(10) PRIMARY KEY,"
+        + "v_char CHAR(5),"
+        + "ts TIMESTAMP(9),"
+        + "tstz TIMESTAMP(9) WITH TIME ZONE)");
+      statement.execute("INSERT INTO app_precision VALUES ("
+        + "1, 'ab', TIMESTAMP '2026-02-03 04:05:06.123456789',"
+        + "TIMESTAMP '2026-02-03 04:05:06.123456789 +02:00')");
 
       try (PreparedStatement update = connection.prepareStatement(
         "UPDATE app_types SET v_unicode = ? WHERE id = 1")) {
@@ -104,6 +112,11 @@ class TypeMatrixIT {
         + "bd DOUBLE PRECISION,"
         + "i_ds INTERVAL,"
         + "i_ym INTERVAL)");
+      statement.execute("CREATE TABLE app_precision ("
+        + "id BIGINT PRIMARY KEY,"
+        + "v_char TEXT,"
+        + "ts TIMESTAMP,"
+        + "tstz TIMESTAMPTZ)");
     }
   }
 
@@ -158,6 +171,59 @@ class TypeMatrixIT {
       assertThat(resultSet.getDouble("bd")).isEqualTo(2.25d);
       assertThat(resultSet.getString("i_ds")).contains("02:03:04.123456");
       assertThat(resultSet.getString("i_ym")).contains("1 year 2 mons");
+    }
+  }
+
+  @Test
+  void validatesNanosecondTimestampsAndCharPaddingAgainstTextTargets() throws Exception {
+    MigrationReport aggregate = run(Map.of(
+      "barge.migration.include-tables[0]", "app_precision",
+      "barge.migration.truncate-before-load", "true",
+      "barge.migration.validate-checksums", "false"));
+    MigrationReport checksum = run(Map.of(
+      "barge.migration.include-tables[0]", "app_precision",
+      "barge.migration.truncate-before-load", "true",
+      "barge.migration.validate-checksums", "true"));
+
+    assertThat(aggregate.status()).isEqualTo("SUCCEEDED");
+    assertThat(aggregate.validated()).isTrue();
+    assertThat(checksum.status()).isEqualTo("SUCCEEDED");
+    assertThat(checksum.validated()).isTrue();
+
+    try (
+      Connection connection = DriverManager.getConnection(
+        POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+      Statement statement = connection.createStatement();
+      ResultSet resultSet = statement.executeQuery("SELECT * FROM app_precision")) {
+      assertThat(resultSet.next()).isTrue();
+      assertThat(resultSet.getString("v_char")).isEqualTo("ab   ");
+      assertThat(resultSet.getTimestamp("ts").toLocalDateTime().toString())
+        .isEqualTo("2026-02-03T04:05:06.123457");
+      assertThat(resultSet.getObject("tstz", java.time.OffsetDateTime.class).toInstant())
+        .isEqualTo(Instant.parse("2026-02-03T02:05:06.123457Z"));
+    }
+  }
+
+  private MigrationReport run(Map<String, Object> options) {
+    DataSource target = new DriverManagerDataSource(
+      POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+    java.util.Map<String, Object> properties = new java.util.HashMap<>();
+    properties.put("barge.migration.source.url", ORACLE.getJdbcUrl());
+    properties.put("barge.migration.source.username", ORACLE.getUsername());
+    properties.put("barge.migration.source.password", ORACLE.getPassword());
+    properties.put("barge.migration.target.datasource-bean-name", "applicationDataSource");
+    properties.put("barge.migration.analyze-after-load", "false");
+    properties.put("barge.migration.source-guard.enabled", "false");
+    properties.putAll(options);
+
+    try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+      context.registerBean("applicationDataSource", DataSource.class, () -> target);
+      context.registerBean(BargeMigrationAutoConfiguration.class);
+      context.getEnvironment().getPropertySources().addFirst(
+        new MapPropertySource("test", properties));
+      context.refresh();
+
+      return context.getBean(MigrationRunner.class).runAll();
     }
   }
 }

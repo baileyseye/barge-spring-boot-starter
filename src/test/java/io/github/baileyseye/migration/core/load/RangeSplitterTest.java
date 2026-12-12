@@ -50,4 +50,39 @@ class RangeSplitterTest {
   void invertedRangeIsEmpty() {
     assertThat(RangeSplitter.split(10, 1, 4)).isEmpty();
   }
+
+  @Test
+  void preservesTheMinimumKeyWhenItIsTheOnlyValue() {
+    assertThat(RangeSplitter.split(Long.MIN_VALUE, Long.MIN_VALUE, 4))
+      .containsExactly(new Range(Long.MIN_VALUE, Long.MIN_VALUE));
+  }
+
+  @Test
+  void splitsNearLongMaxWithoutOverflowOrOverlap() {
+    List<Range> ranges = RangeSplitter.split(Long.MAX_VALUE - 5, Long.MAX_VALUE, 4);
+
+    assertThat(ranges).isNotEmpty();
+    assertThat(ranges.get(0).from()).isEqualTo(Long.MAX_VALUE - 5);
+    assertThat(ranges.get(ranges.size() - 1).to()).isEqualTo(Long.MAX_VALUE);
+
+    for (int index = 1; index < ranges.size(); index++) {
+      assertThat(ranges.get(index).from()).isEqualTo(ranges.get(index - 1).to() + 1);
+    }
+
+    assertThat(ranges).noneMatch(range ->
+      range.from() == Long.MIN_VALUE && range.to() == Long.MAX_VALUE);
+  }
+
+  @Test
+  void splitsTheWholeLongRangeWithoutOverflow() {
+    List<Range> ranges = RangeSplitter.split(Long.MIN_VALUE, Long.MAX_VALUE, 4);
+
+    assertThat(ranges).hasSize(4);
+    assertThat(ranges.get(0).from()).isEqualTo(Long.MIN_VALUE);
+    assertThat(ranges.get(ranges.size() - 1).to()).isEqualTo(Long.MAX_VALUE);
+
+    for (int index = 1; index < ranges.size(); index++) {
+      assertThat(ranges.get(index).from()).isEqualTo(ranges.get(index - 1).to() + 1);
+    }
+  }
 }

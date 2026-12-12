@@ -2,8 +2,10 @@ package io.github.baileyseye.migration.job;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import io.github.baileyseye.migration.core.MigrationEngine;
 import io.github.baileyseye.migration.core.exception.MigrationConflictException;
@@ -27,5 +29,15 @@ class MigrationRunnerTest {
     assertThatThrownBy(() -> runner.runAsync())
       .isInstanceOf(MigrationConflictException.class)
       .hasMessageContaining("queue is full");
+  }
+
+  @Test
+  void preservesTheOriginalFailureWhenTheAuditWriteFails() {
+    RuntimeException migrationFailure = new RuntimeException("migration failed");
+    when(engine.migrate(anyString(), any(), any())).thenThrow(migrationFailure);
+    doThrow(new RuntimeException("audit is down"))
+      .when(auditRepository).fail(anyString(), anyString());
+
+    assertThatThrownBy(() -> runner.runAll()).isSameAs(migrationFailure);
   }
 }

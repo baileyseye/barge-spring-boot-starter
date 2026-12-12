@@ -24,7 +24,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -38,6 +40,7 @@ public class MigrationEngine {
 
   private static final Logger log = LoggerFactory.getLogger(MigrationEngine.class);
   private static final String MODE = "initial-load";
+  private static final long PROGRESS_INTERVAL_NANOS = 1_000_000_000L;
 
   private final BargeMigrationProperties properties;
   private final TablePlanner planner;
@@ -83,12 +86,14 @@ public class MigrationEngine {
     String mode = MODE;
     Instant startedAt = Instant.now();
     rangeTableLoader.resetShutdownTimeout();
+    state.checkCancelled();
     TargetWriter.AdvisoryLock lock = acquireLock();
     boolean preLoadApplied = false;
     boolean postLoadApplied = false;
 
     try {
       verifyLock(lock);
+      state.checkCancelled();
       OracleSourceGuard.Snapshot snapshot = sourceGuard.capture();
       state.phase("PLANNING");
       List<TablePlan> plans = planner.buildPlans(requestedTable);
@@ -102,9 +107,12 @@ public class MigrationEngine {
       state.phase("PREPARE_TARGET");
       validateTargetState(plans);
 
+      state.checkCancelled();
       state.phase("PRE_LOAD_SQL");
       sqlScriptRunner.runPreLoad(properties.getPreLoadSql());
       preLoadApplied = hasText(properties.getPreLoadSql());
+
+      state.checkCancelled();
 
       if (properties.isTruncateBeforeLoad()) {
         state.phase("TRUNCATE_TARGET");
@@ -234,6 +242,16 @@ public class MigrationEngine {
     state.progress(plan.targetTable(), totalRows.get());
     auditRepository.updateProgress(jobId, plan.targetTable(), state.getTablesTotal() == null ? 0
       : state.getTablesTotal(), state.getTablesCompleted(), totalRows.get());
+    AtomicLong lastAudit = new AtomicLong(System.nanoTime());
+
+    AtomicReference<Long> lowerBound = new AtomicReference<>(afterKey);
+    boolean retrySafe = plan.keyset() && targetWriter.supportsChunkReconciliation();
+    int maxAttempts = retrySafe ? properties.getRetry().getMaxAttempts() : 1;
+
+    if (!retrySafe && properties.getRetry().getMaxAttempts() > 1) {
+      log.warn("Table {} has no reconcilable numeric key; chunk retries are disabled because "
+        + "a repeated write could duplicate an ambiguous commit", plan.targetTable());
+    }
 
     rowReader.forEachChunk(
       plan.sourceTable(),
@@ -244,8 +262,31 @@ public class MigrationEngine {
       chunk -> {
         verifyLock(lock);
         state.checkCancelled();
-        Long written = retryExecutor.execute("chunk of " + plan.targetTable(), () ->
-          targetTransactionTemplate.execute(status -> targetWriter.write(plan, chunk.rows())));
+        Long chunkFrom = lowerBound.get();
+        Long chunkTo = chunk.lastKey();
+        AtomicInteger attempts = new AtomicInteger();
+        int chunkAttempts = chunkTo == null ? 1 : maxAttempts;
+        Long written = retryExecutor.execute("chunk of " + plan.targetTable(), chunkAttempts, () -> {
+          if (attempts.getAndIncrement() > 0 && plan.keyset() && chunkTo != null
+            && targetWriter.supportsChunkReconciliation()) {
+            OptionalLong existing = targetWriter.countKeysBetween(
+              plan.targetTable(), plan.targetKeyColumn(), chunkFrom, chunkTo);
+
+            if (existing.isPresent()) {
+              if (existing.getAsLong() == chunk.rows().size()) {
+                return (long) chunk.rows().size();
+              }
+
+              if (existing.getAsLong() != 0) {
+                throw new MigrationException("Retry of chunk for table '" + plan.targetTable()
+                  + "' found " + existing.getAsLong() + " rows in the target instead of 0 or "
+                  + chunk.rows().size());
+              }
+            }
+          }
+
+          return targetTransactionTemplate.execute(status -> targetWriter.write(plan, chunk.rows()));
+        });
         long copied = written == null ? 0L : written;
 
         if (copied != chunk.rows().size()) {
@@ -253,20 +294,44 @@ public class MigrationEngine {
             + " rows instead of " + chunk.rows().size());
         }
 
+        lowerBound.set(chunkTo);
         long tableTotal = tableRows.addAndGet(chunk.rows().size());
         long overall = totalRows.get() + tableTotal;
         state.progress(plan.targetTable(), overall);
-        auditRepository.updateProgress(jobId, plan.targetTable(),
-          state.getTablesTotal() == null ? 0 : state.getTablesTotal(),
-          state.getTablesCompleted(), overall);
+        updateAuditProgress(jobId, plan, state, overall, lastAudit, false);
       });
 
     long loaded = tableRows.get();
     totalRows.addAndGet(loaded);
+    updateAuditProgress(jobId, plan, state, totalRows.get(), lastAudit, true);
     long duration = System.currentTimeMillis() - started;
     log.info("Table {} loaded: {} rows in {} ms", plan.targetTable(), loaded, duration);
 
     return TableReport.succeeded(plan.targetTable(), loaded, duration);
+  }
+
+  private void updateAuditProgress(
+    String jobId,
+    TablePlan plan,
+    MigrationJobState state,
+    long overall,
+    AtomicLong lastAudit,
+    boolean force) {
+    long now = System.nanoTime();
+    long previous = lastAudit.get();
+
+    if (!force && (now - previous < PROGRESS_INTERVAL_NANOS
+      || !lastAudit.compareAndSet(previous, now))) {
+      return;
+    }
+
+    if (force) {
+      lastAudit.set(now);
+    }
+
+    auditRepository.updateProgress(jobId, plan.targetTable(),
+      state.getTablesTotal() == null ? 0 : state.getTablesTotal(),
+      state.getTablesCompleted(), overall);
   }
 
   private void validateTargetState(List<TablePlan> plans) {

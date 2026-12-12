@@ -54,6 +54,18 @@ class ChunkRetryExecutorTest {
     assertThat(attempts).hasValue(2);
   }
 
+  @Test
+  void doesNotRetryWhenTheCallerDisablesRetries() {
+    AtomicInteger attempts = new AtomicInteger();
+
+    assertThatThrownBy(() -> executor.execute("chunk", 1, () -> {
+      attempts.incrementAndGet();
+      throw new TransientDataAccessResourceException("temporary connection failure");
+    })).isInstanceOf(TransientDataAccessResourceException.class);
+
+    assertThat(attempts).hasValue(1);
+  }
+
   private BargeMigrationProperties properties() {
     BargeMigrationProperties result = new BargeMigrationProperties();
     result.getRetry().setMaxAttempts(3);

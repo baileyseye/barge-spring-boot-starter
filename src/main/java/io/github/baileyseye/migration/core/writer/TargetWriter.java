@@ -70,6 +70,32 @@ public interface TargetWriter {
     throw new UnsupportedOperationException("TargetWriter does not support sequence validation");
   }
 
+  /**
+   * Returns the number of non-null keys inside {@code (fromExclusive, toInclusive]}. A {@code null}
+   * lower bound means that the range has no lower bound. The default returns empty, which means
+   * that chunk retries cannot be reconciled and should not be repeated blindly.
+   *
+   * @since 0.4.0
+   */
+  default OptionalLong countKeysBetween(
+    String table,
+    String column,
+    Long fromExclusive,
+    long toInclusive) {
+    return OptionalLong.empty();
+  }
+
+  /**
+   * Returns whether the writer can safely reconcile a retried chunk by counting rows that the
+   * previous attempt may have committed. The default is {@code false}; PostgreSQL implementations
+   * override it together with {@link #countKeysBetween(String, String, Long, long)}.
+   *
+   * @since 0.4.0
+   */
+  default boolean supportsChunkReconciliation() {
+    return false;
+  }
+
   AdvisoryLock tryLock(long key);
 
   /** Session-level PostgreSQL advisory lock. */

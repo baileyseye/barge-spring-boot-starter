@@ -13,15 +13,28 @@ public class MigrationAuditBootstrap implements ApplicationRunner {
   private static final Logger log = LoggerFactory.getLogger(MigrationAuditBootstrap.class);
 
   private final MigrationAuditRepository repository;
+  private final BargeMigrationProperties properties;
 
   public MigrationAuditBootstrap(MigrationAuditRepository repository) {
+    this(repository, null);
+  }
+
+  public MigrationAuditBootstrap(
+    MigrationAuditRepository repository,
+    BargeMigrationProperties properties) {
     this.repository = repository;
+    this.properties = properties;
   }
 
   @Override
   public void run(ApplicationArguments args) {
     try {
       repository.ensureTable();
+
+      if (properties != null && properties.getAudit().isRecoverStaleJobs()) {
+        repository.recoverStaleJobs(properties.getAudit().getStaleAfter());
+      }
+
       log.info("Migration audit table is ready");
     } catch (TargetAccessException exception) {
       log.warn("Unable to create the migration audit table at startup; "

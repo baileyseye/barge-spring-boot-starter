@@ -25,20 +25,26 @@ public class ChunkRetryExecutor {
   }
 
   public void execute(String description, Runnable action) {
-    execute(description, () -> {
+    execute(description, properties.getRetry().getMaxAttempts(), () -> {
       action.run();
 
       return null;
     });
   }
 
-  /**
-   * Executes an action that returns a value, retrying transient failures with exponential backoff.
-   * The action must be idempotent for retries to be safe; the engine writes each chunk in its own
-   * transaction.
-   */
+  /** Executes an action with the configured retry policy. */
   public <T> T execute(String description, Supplier<T> action) {
-    int maxAttempts = Math.max(properties.getRetry().getMaxAttempts(), 1);
+    return execute(description, properties.getRetry().getMaxAttempts(), action);
+  }
+
+  /**
+   * Executes an action with an explicit attempt limit. Callers use {@code 1} when a repeated write
+   * would not be idempotent and the target cannot reconcile an ambiguous commit.
+   *
+   * @since 0.4.0
+   */
+  public <T> T execute(String description, int attempts, Supplier<T> action) {
+    int maxAttempts = Math.max(attempts, 1);
     long backoff = Math.max(properties.getRetry().getInitialBackoff().toMillis(), 0);
     long maxBackoff = Math.max(properties.getRetry().getMaxBackoff().toMillis(), backoff);
     RuntimeException lastFailure = null;

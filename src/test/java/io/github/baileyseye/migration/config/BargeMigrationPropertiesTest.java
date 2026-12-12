@@ -31,6 +31,8 @@ class BargeMigrationPropertiesTest {
     assertThat(properties.getRangeLoadTimeoutSeconds()).isZero();
     assertThat(properties.isVacuumAfterLoad()).isFalse();
     assertThat(properties.isValidateSequences()).isTrue();
+    assertThat(properties.isValidateDistinctCounts()).isTrue();
+    assertThat(properties.getMaxLobPageBytes()).isEqualTo(64L * 1024 * 1024);
 
     assertThat(properties.isTruncateBeforeLoad()).isFalse();
     assertThat(properties.isResumeEnabled()).isFalse();
@@ -38,6 +40,8 @@ class BargeMigrationPropertiesTest {
 
     assertThat(properties.getBootstrap().isEnabled()).isTrue();
     assertThat(properties.getAudit().getTableName()).isEqualTo("migration_job");
+    assertThat(properties.getAudit().isRecoverStaleJobs()).isTrue();
+    assertThat(properties.getAudit().getStaleAfter()).isEqualTo(java.time.Duration.ofHours(24));
     assertThat(properties.getLock().isEnabled()).isTrue();
     assertThat(properties.getRunOnStartup().isEnabled()).isFalse();
   }
@@ -91,6 +95,26 @@ class BargeMigrationPropertiesTest {
     assertThatThrownBy(properties::afterPropertiesSet)
       .isInstanceOf(MigrationConfigurationException.class)
       .hasMessageContaining("range-load-timeout-seconds");
+  }
+
+  @Test
+  void rejectsNegativeLobPageBudget() {
+    BargeMigrationProperties properties = new BargeMigrationProperties();
+    properties.setMaxLobPageBytes(-1);
+
+    assertThatThrownBy(properties::afterPropertiesSet)
+      .isInstanceOf(MigrationConfigurationException.class)
+      .hasMessageContaining("max-lob-page-bytes");
+  }
+
+  @Test
+  void rejectsNegativeStaleAfter() {
+    BargeMigrationProperties properties = new BargeMigrationProperties();
+    properties.getAudit().setStaleAfter(java.time.Duration.ofSeconds(-1));
+
+    assertThatThrownBy(properties::afterPropertiesSet)
+      .isInstanceOf(MigrationConfigurationException.class)
+      .hasMessageContaining("stale-after");
   }
 
   @Test

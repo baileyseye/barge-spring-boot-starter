@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -32,6 +33,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class RangeTableLoaderTest {
@@ -68,7 +70,7 @@ class RangeTableLoaderTest {
     when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(9L));
     when(writer.maxKeyBetween(eq("t"), eq("id"), anyLong(), anyLong()))
       .thenReturn(OptionalLong.empty());
-    when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
+    when(reader.readPage(anyString(), anyList(), anyString(), nullable(Long.class), anyLong(), anyInt()))
       .thenAnswer(invocation -> page(invocation.getArgument(3), invocation.getArgument(4),
         invocation.getArgument(5)));
     when(writer.write(eq(plan), anyList()))
@@ -88,7 +90,7 @@ class RangeTableLoaderTest {
     properties.setChunkSize(2);
     when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
     when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(5L));
-    when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
+    when(reader.readPage(anyString(), anyList(), anyString(), nullable(Long.class), anyLong(), anyInt()))
       .thenAnswer(invocation -> page(invocation.getArgument(3), invocation.getArgument(4),
         invocation.getArgument(5)));
     when(writer.write(eq(plan), anyList()))
@@ -111,13 +113,68 @@ class RangeTableLoaderTest {
   }
 
   @Test
+  void loadsTheMinimumLongKeyWithoutSkippingIt() {
+    properties.setRangeParallelism(1);
+    properties.setChunkSize(1);
+    properties.setResumeEnabled(false);
+    when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(Long.MIN_VALUE));
+    when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(Long.MIN_VALUE));
+
+    List<Long> lowerBounds = new ArrayList<>();
+    doAnswer(invocation -> {
+      Long after = invocation.getArgument(3);
+      lowerBounds.add(after);
+
+      return after == null ? List.of(Map.of("ID", Long.MIN_VALUE)) : List.of();
+    }).when(reader).readPage(anyString(), anyList(), anyString(), nullable(Long.class),
+      anyLong(), anyInt());
+    when(writer.write(eq(plan), anyList()))
+      .thenAnswer(invocation -> (long) ((List<?>) invocation.getArgument(1)).size());
+
+    long loaded = loader.load("job", plan, 0, reader, writer, retryExecutor(),
+      transactionTemplate, state, auditRepository, null);
+
+    assertThat(loaded).isEqualTo(1);
+    assertThat(lowerBounds).containsExactly(null, Long.MIN_VALUE);
+  }
+
+  @Test
+  void skipsAWriteThatWasCommittedBeforeAnAmbiguousRetry() {
+    properties.setRangeParallelism(1);
+    properties.setChunkSize(1);
+    properties.setResumeEnabled(false);
+    properties.getRetry().setMaxAttempts(2);
+    properties.getRetry().setInitialBackoff(java.time.Duration.ofMillis(1));
+    properties.getRetry().setMaxBackoff(java.time.Duration.ofMillis(1));
+    when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
+    when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(1L));
+    when(reader.readPage(anyString(), anyList(), anyString(), nullable(Long.class), anyLong(),
+      anyInt())).thenAnswer(invocation -> {
+        Long after = invocation.getArgument(3);
+
+        return after == null || after == 0L ? List.of(Map.of("ID", 1L)) : List.of();
+      });
+    when(writer.supportsChunkReconciliation()).thenReturn(true);
+    when(writer.countKeysBetween("t", "id", 0L, 1L)).thenReturn(OptionalLong.of(1L));
+    when(writer.write(eq(plan), anyList()))
+      .thenThrow(new TransientDataAccessResourceException("commit response lost"));
+
+    long loaded = loader.load("job", plan, 0, reader, writer, retryExecutor(),
+      transactionTemplate, state, auditRepository, null);
+
+    assertThat(loaded).isEqualTo(1);
+    verify(writer, times(1)).write(eq(plan), anyList());
+    verify(writer, times(1)).countKeysBetween("t", "id", 0L, 1L);
+  }
+
+  @Test
   void propagatesAFailureFromOneRangeAndStopsOtherWrites() throws Exception {
     properties.setRangeParallelism(2);
     properties.setChunkSize(1);
     properties.setShutdownTimeoutSeconds(5);
     when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
     when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(2L));
-    when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
+    when(reader.readPage(anyString(), anyList(), anyString(), nullable(Long.class), anyLong(), anyInt()))
       .thenAnswer(invocation -> {
         long to = invocation.getArgument(4);
 
@@ -154,7 +211,7 @@ class RangeTableLoaderTest {
     properties.setRangeLoadTimeoutSeconds(0);
     when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
     when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(1L));
-    when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
+    when(reader.readPage(anyString(), anyList(), anyString(), nullable(Long.class), anyLong(), anyInt()))
       .thenAnswer(invocation -> {
         long after = invocation.getArgument(3);
         long to = invocation.getArgument(4);
@@ -185,7 +242,7 @@ class RangeTableLoaderTest {
     when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
     when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(1L));
     CountDownLatch release = new CountDownLatch(1);
-    when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
+    when(reader.readPage(anyString(), anyList(), anyString(), nullable(Long.class), anyLong(), anyInt()))
       .thenAnswer(invocation -> {
         awaitUninterruptibly(release, 10);
 
@@ -213,7 +270,7 @@ class RangeTableLoaderTest {
     properties.setShutdownTimeoutSeconds(5);
     when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
     when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(2L));
-    when(reader.readPage(anyString(), anyList(), anyString(), anyLong(), anyLong(), anyInt()))
+    when(reader.readPage(anyString(), anyList(), anyString(), nullable(Long.class), anyLong(), anyInt()))
       .thenAnswer(invocation -> {
         long after = invocation.getArgument(3);
         long to = invocation.getArgument(4);
@@ -279,8 +336,8 @@ class RangeTableLoaderTest {
     return new ChunkRetryExecutor(properties);
   }
 
-  private List<Map<String, Object>> page(long after, long to, int limit) {
-    long start = after + 1;
+  private List<Map<String, Object>> page(Long after, long to, int limit) {
+    long start = after == null ? Long.MIN_VALUE : after + 1;
 
     if (start > to) {
       return List.of();

@@ -7,16 +7,19 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.baileyseye.migration.config.BargeMigrationProperties;
+import io.github.baileyseye.migration.core.exception.MigrationCancelledException;
 import io.github.baileyseye.migration.core.exception.MigrationConfigurationException;
 import io.github.baileyseye.migration.core.exception.MigrationConflictException;
 import io.github.baileyseye.migration.core.exception.MigrationException;
@@ -24,6 +27,7 @@ import io.github.baileyseye.migration.core.exception.MigrationValidationExceptio
 import io.github.baileyseye.migration.core.guard.OracleSourceGuard;
 import io.github.baileyseye.migration.core.load.RangeTableLoader;
 import io.github.baileyseye.migration.core.model.ColumnPlan;
+import io.github.baileyseye.migration.core.model.MigrationReport;
 import io.github.baileyseye.migration.core.model.TablePlan;
 import io.github.baileyseye.migration.core.plan.TablePlanner;
 import io.github.baileyseye.migration.core.reader.RowChunk;
@@ -36,10 +40,15 @@ import io.github.baileyseye.migration.job.MigrationAuditRepository;
 import io.github.baileyseye.migration.job.MigrationJobState;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class MigrationEngineTest {
@@ -75,6 +84,40 @@ class MigrationEngineTest {
     when(validator.validate(anyList())).thenReturn(List.of());
     when(state.getTablesTotal()).thenReturn(1);
     when(state.getTablesCompleted()).thenReturn(0);
+  }
+
+  @Test
+  void doesNotTouchTheTargetWhenCancelledBeforeStart() {
+    properties.setTruncateBeforeLoad(true);
+    properties.setPreLoadSql("classpath:pre.sql");
+    doThrow(new MigrationCancelledException("cancelled")).when(state).checkCancelled();
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(MigrationCancelledException.class);
+
+    verify(targetWriter, never()).tryLock(anyLong());
+    verify(sqlScriptRunner, never()).runPreLoad(any());
+    verify(targetWriter, never()).truncate(anyList());
+  }
+
+  @Test
+  void doesNotTruncateWhenCancelledAfterPreLoad() {
+    properties.setTruncateBeforeLoad(true);
+    properties.setPreLoadSql("classpath:pre.sql");
+    AtomicInteger checks = new AtomicInteger();
+    doAnswer(invocation -> {
+      if (checks.incrementAndGet() >= 4) {
+        throw new MigrationCancelledException("cancelled");
+      }
+
+      return null;
+    }).when(state).checkCancelled();
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(MigrationCancelledException.class);
+
+    verify(sqlScriptRunner).runPreLoad("classpath:pre.sql");
+    verify(targetWriter, never()).truncate(anyList());
   }
 
   @Test
@@ -247,6 +290,68 @@ class MigrationEngineTest {
 
     verify(rangeTableLoader).resetShutdownTimeout();
     verify(advisoryLock, never()).close();
+  }
+
+  @Test
+  void doesNotRewriteAChunkWhenAnAmbiguousCommitIsAlreadyVisible() {
+    TablePlan keyedPlan = new TablePlan(
+      "src", "app_users", List.of(new ColumnPlan("ID", "id", "BIGINT")), "ID", "id");
+    when(planner.buildPlans(any())).thenReturn(List.of(keyedPlan));
+    when(targetWriter.supportsChunkReconciliation()).thenReturn(true);
+    when(targetWriter.countKeysBetween("app_users", "id", null, 1L))
+      .thenReturn(OptionalLong.of(1L));
+    when(targetWriter.write(eq(keyedPlan), anyList())).thenReturn(1L);
+    properties.getRetry().setMaxAttempts(2);
+    properties.getRetry().setInitialBackoff(java.time.Duration.ofMillis(1));
+    properties.getRetry().setMaxBackoff(java.time.Duration.ofMillis(1));
+
+    doAnswer(invocation -> {
+      @SuppressWarnings("unchecked")
+      Consumer<RowChunk> consumer = invocation.getArgument(5);
+      consumer.accept(new RowChunk(List.of(Map.of("ID", 1L)), 1L));
+
+      return null;
+    }).when(rowReader).forEachChunk(anyString(), anyList(), anyString(), any(), anyInt(),
+      any());
+
+    AtomicInteger transactions = new AtomicInteger();
+    when(transactionTemplate.execute(any())).thenAnswer(invocation -> {
+      TransactionCallback<?> callback = invocation.getArgument(0);
+      Object result = callback.doInTransaction(mock(TransactionStatus.class));
+
+      if (transactions.incrementAndGet() == 1) {
+        throw new TransientDataAccessResourceException("commit response lost");
+      }
+
+      return result;
+    });
+
+    MigrationReport report = engine.migrate("job-1", null, state);
+
+    assertThat(report.rowsLoaded()).isEqualTo(1);
+    verify(targetWriter, times(1)).write(eq(keyedPlan), anyList());
+    verify(targetWriter, times(1)).countKeysBetween("app_users", "id", null, 1L);
+    verify(transactionTemplate, times(1)).execute(any());
+  }
+
+  @Test
+  void throttlesAuditProgressInASingleStream() {
+    when(transactionTemplate.execute(any())).thenReturn(1L);
+    doAnswer(invocation -> {
+      @SuppressWarnings("unchecked")
+      Consumer<RowChunk> consumer = invocation.getArgument(5);
+
+      for (long key = 1; key <= 3; key++) {
+        consumer.accept(new RowChunk(List.of(Map.of("ID", key)), key));
+      }
+
+      return null;
+    }).when(rowReader).forEachChunk(anyString(), anyList(), any(), any(), anyInt(), any());
+
+    engine.migrate("job-1", null, state);
+
+    verify(auditRepository, times(2)).updateProgress(
+      anyString(), anyString(), anyInt(), anyInt(), anyLong());
   }
 
   @Test

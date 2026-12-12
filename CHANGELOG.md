@@ -6,10 +6,54 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
 ### Fixed
+
+- Parallel range loading no longer skips the `Long.MIN_VALUE` key or creates overlapping ranges near
+  `Long.MAX_VALUE`; range arithmetic uses `BigInteger` and the lower bound is nullable.
+- Numeric values stored into `boolean` columns use the whole value instead of the overflowing
+  `intValue()`: `0.5` and `2^32` become `true`, while `0`/`-0.0` stay `false`; `NaN` is rejected.
+- Cancellation is checked before the advisory lock, pre-load SQL and `TRUNCATE`, so a queued job that
+  is cancelled before it starts does not touch the target.
+- Retried keyset chunks are reconciled by counting rows in `(after, lastKey]` on the target. A commit
+  whose response was lost no longer causes a duplicate write; non-keyset tables and custom writers
+  without reconciliation use one attempt.
+- Sequence restart only advances a sequence, never rewinds one that is already ahead, leaves an empty
+  table untouched, handles negative keys with the default sequence start and fails with an actionable
+  message at `Long.MAX_VALUE`.
+- Validation normalizes Oracle `TIMESTAMP(9)` values to PostgreSQL microseconds, trims `CHAR` padding
+  on both sides of aggregate validation and includes `TIMESTAMPTZ` in aggregate SQL.
+- Audit write failures no longer mask the original migration error or leave the in-memory job
+  `RUNNING`. Startup marks abandoned `RUNNING` audit records as `FAILED` after
+  `audit.stale-after`.
+- `NUMBER(p,-s)` maps to `numeric(p,s)` instead of an overflowing `smallint`.
+
+### Added
+
+- `max-lob-page-bytes` bounds a materialized parallel range page and fails with an actionable error
+  instead of risking an `OutOfMemoryError` on LOB-heavy tables.
+- `validate-distinct-counts=false` allows skipping `COUNT(DISTINCT ...)` aggregate checks on wide
+  tables.
+- `audit.recover-stale-jobs` and `audit.stale-after` control stale audit cleanup.
+- Single-stream loads throttle audit progress updates; range loads already did.
+- `RangeRowReader` gained a nullable `afterKey` overload, and `TargetWriter` gained
+  `countKeysBetween`/`supportsChunkReconciliation` default methods, without breaking existing custom
+  implementations.
+- Integration coverage for the minimum `Long` key, negative/ahead/`Long.MAX_VALUE` sequences,
+  nanosecond timestamps, `CHAR` to text targets, stale audit records and the LOB page budget.
+
+### Changed
 
 - The consumer-smoke CI job derives the starter version from `gradle.properties` instead of
   hardcoding it, so the demo always builds against the version published to mavenLocal.
+- `retry.max-attempts` is effectively one for tables without a numeric primary key and for writers
+  that cannot reconcile a retried chunk.
+- `OracleToPostgresTypeMapper` is documented as a standalone DDL helper: the data pipeline uses
+  target table metadata and does not consult the mapper.
+- Startup and shutdown comments in the README now describe the real boundaries of the source guard:
+  it checks active sessions on the current instance and only compares the SCN; it is not an
+  `AS OF SCN` consistent read.
 
 ## [0.3.2] - 2026-12-08
 
@@ -187,6 +231,7 @@ All notable changes to this project are documented here. The format follows
 - Optional Micrometer metrics, Actuator health, source-guard, retry and one-shot mode.
 - Spring Boot 3.5.x / Java 17 support.
 
+[0.4.0]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.4.0
 [0.3.2]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.3.2
 [0.3.1]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.3.1
 [0.3.0]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.3.0
