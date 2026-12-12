@@ -40,6 +40,31 @@ class JdbcTableMetadataReaderTest {
   }
 
   @Test
+  void excludesGeneratedTargetColumns() throws Exception {
+    Connection connection = mock(Connection.class);
+    DatabaseMetaData metaData = mock(DatabaseMetaData.class);
+    ResultSet resultSet = mock(ResultSet.class);
+    when(connection.getMetaData()).thenReturn(metaData);
+    when(metaData.getColumns(isNull(), eq("public"), eq("gen_target"), eq("%")))
+      .thenReturn(resultSet);
+    when(resultSet.next()).thenReturn(true, true, false);
+    when(resultSet.getString("TABLE_SCHEM")).thenReturn("public", "public");
+    when(resultSet.getString("TABLE_NAME")).thenReturn("gen_target", "gen_target");
+    when(resultSet.getString("COLUMN_NAME")).thenReturn("id", "doubled");
+    when(resultSet.getString("TYPE_NAME")).thenReturn("int8");
+    when(resultSet.getInt("DATA_TYPE")).thenReturn(Types.BIGINT);
+    when(resultSet.getInt("COLUMN_SIZE")).thenReturn(19);
+    when(resultSet.getInt("DECIMAL_DIGITS")).thenReturn(0);
+    when(resultSet.getInt("NULLABLE")).thenReturn(DatabaseMetaData.columnNullable);
+    when(resultSet.getString("IS_GENERATEDCOLUMN")).thenReturn("NO", "YES");
+
+    List<ColumnMetadata> columns =
+      JdbcTableMetadataReader.readColumns(connection, "public", "gen_target", true);
+
+    assertThat(columns).extracting(ColumnMetadata::name).containsExactly("id");
+  }
+
+  @Test
   void filtersTableNamesByExactSchema() throws Exception {
     Connection connection = mock(Connection.class);
     DatabaseMetaData metaData = mock(DatabaseMetaData.class);

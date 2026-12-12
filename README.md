@@ -106,6 +106,9 @@ PostgreSQL target notes:
   and `bit` as `Types.BIT`, and the built-in validation cannot distinguish them without the type
   name. Map such columns to `boolean`, `text` or a numeric type, or provide custom planner and
   validators.
+- PostgreSQL generated target columns (`GENERATED ALWAYS AS ... STORED`) are excluded from migration
+  metadata: PostgreSQL computes them, and `COPY` cannot write them. A same-named source column is
+  skipped; validation also ignores the generated target column.
 - A `json`/`jsonb` target column is compared textually by checksum validation. PostgreSQL `jsonb`
   canonicalizes whitespace and key order, so a valid load can still report a checksum mismatch; the
   planner logs a warning when this applies. Aggregate validation only checks non-null counts for JSON

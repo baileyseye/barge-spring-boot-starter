@@ -19,6 +19,9 @@ Prepared in the repository; not published to Maven Central yet.
 - Target `bit`/`varbit` columns are rejected during planning with an actionable message instead of
   failing aggregate validation with a PostgreSQL `CASE` type error. Boolean detection now
   distinguishes `bool`/`boolean` from `bit`/`varbit`.
+- PostgreSQL generated target columns (`GENERATED ALWAYS AS ... STORED`) are excluded from target
+  metadata. A same-named source column is skipped instead of failing `COPY` with
+  `column ... is a generated column`; target validation also no longer compares generated values.
 - Self-referencing foreign keys are no longer treated as a table cycle. The self-edge is logged and
   ignored for table ordering; a forward reference may still need `pre-load-sql`.
 - Audit and in-memory job progress are monotonic: `updateProgress` uses `GREATEST`, the completed-table

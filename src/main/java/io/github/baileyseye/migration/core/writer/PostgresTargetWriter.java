@@ -89,7 +89,8 @@ public class PostgresTargetWriter implements TargetWriter {
   @Override
   public List<ColumnMetadata> listColumns(String table) {
     try (Connection connection = dataSource.getConnection()) {
-      return JdbcTableMetadataReader.readColumns(connection, currentSchema(connection), resolveTable(connection, table));
+      return JdbcTableMetadataReader.readColumns(
+        connection, currentSchema(connection), resolveTable(connection, table), true);
     } catch (SQLException exception) {
       throw new TargetAccessException("Unable to read PostgreSQL columns of table '" + table + "'", exception);
     }

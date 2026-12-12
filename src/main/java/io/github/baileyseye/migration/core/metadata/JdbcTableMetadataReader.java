@@ -20,6 +20,19 @@ public final class JdbcTableMetadataReader {
 
   public static List<ColumnMetadata> readColumns(Connection connection, String schema, String table)
     throws SQLException {
+    return readColumns(connection, schema, table, false);
+  }
+
+  /**
+   * Reads columns through JDBC metadata. When {@code excludeGenerated} is true, columns reported as
+   * {@code IS_GENERATEDCOLUMN=YES} are omitted; the target writer uses this to avoid putting a
+   * PostgreSQL generated column into a {@code COPY} statement.
+   */
+  public static List<ColumnMetadata> readColumns(
+    Connection connection,
+    String schema,
+    String table,
+    boolean excludeGenerated) throws SQLException {
     List<ColumnMetadata> columns = new ArrayList<>();
     DatabaseMetaData metaData = connection.getMetaData();
 
@@ -36,6 +49,10 @@ public final class JdbcTableMetadataReader {
           continue;
         }
 
+        if (excludeGenerated && isGeneratedColumn(resultSet)) {
+          continue;
+        }
+
         columns.add(new ColumnMetadata(
           resultSet.getString("COLUMN_NAME"),
           resultSet.getString("TYPE_NAME"),
@@ -49,6 +66,14 @@ public final class JdbcTableMetadataReader {
     }
 
     return columns;
+  }
+
+  private static boolean isGeneratedColumn(ResultSet resultSet) {
+    try {
+      return "YES".equalsIgnoreCase(resultSet.getString("IS_GENERATEDCOLUMN"));
+    } catch (SQLException ignored) {
+      return false;
+    }
   }
 
   public static Optional<PrimaryKeyMetadata> readPrimaryKey(

@@ -29,6 +29,8 @@ class PostgresMetadataIT {
     jdbcTemplate.execute("CREATE TABLE a_b (id bigint, only_ab text)");
     jdbcTemplate.execute("CREATE TABLE axb (id bigint, only_axb text)");
     jdbcTemplate.execute("CREATE TABLE plain (id bigint)");
+    jdbcTemplate.execute("CREATE TABLE gen_target (id bigint,"
+      + " doubled bigint GENERATED ALWAYS AS (id * 2) STORED)");
     jdbcTemplate.execute("CREATE TABLE pt (id bigint) PARTITION BY RANGE (id)");
     jdbcTemplate.execute("CREATE TABLE pt_2025 PARTITION OF pt FOR VALUES FROM (0) TO (100)");
     BargeMigrationProperties properties = new BargeMigrationProperties();
@@ -36,8 +38,10 @@ class PostgresMetadataIT {
     PostgresTargetWriter writer = new PostgresTargetWriter(
       dataSource, jdbcTemplate, properties, new CopyValueFormatter());
 
-    assertThat(writer.listTables()).contains("plain", "pt").doesNotContain("pt_2025");
+    assertThat(writer.listTables()).contains("plain", "gen_target", "pt").doesNotContain("pt_2025");
     assertThat(writer.listColumns("a_b")).extracting(ColumnMetadata::name)
       .containsExactlyInAnyOrder("id", "only_ab");
+    assertThat(writer.listColumns("gen_target")).extracting(ColumnMetadata::name)
+      .containsExactly("id");
   }
 }

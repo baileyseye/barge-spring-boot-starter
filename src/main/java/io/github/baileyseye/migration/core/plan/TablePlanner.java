@@ -142,14 +142,14 @@ public class TablePlanner {
 
       if (!targetByName.containsKey(targetLower)) {
         if (mappedTarget == null) {
-          log.debug("Skipping source column '{}.{}': no target column '{}' exists",
+          log.debug("Skipping source column '{}.{}': no writable target column '{}' exists",
             sourceTable, sourceColumn.name(), targetName);
           continue;
         }
 
         throw new MigrationException("Mapped target column '" + targetTable + "." + targetName
           + "' for source column '" + sourceTable + "." + sourceColumn.name()
-          + "' does not exist");
+          + "' does not exist or is not writable (for example, a generated column)");
       }
 
       rejectUnsupportedColumn(sourceTable, sourceColumn);
