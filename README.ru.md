@@ -1,0 +1,866 @@
+<p align="center">
+  <img src="docs/barge-logo.png" alt="Barge" width="200">
+</p>
+
+<h1 align="center">Barge Spring Boot Starter</h1>
+
+[English](README.md) · **[Русский](README.ru.md)**
+
+<p align="left">
+  <a href="https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml"><img src="https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/github/v/release/baileyseye/barge-spring-boot-starter?display_name=tag" alt="Release">
+  <a href="https://central.sonatype.com/artifact/io.github.baileyseye/barge-spring-boot-starter"><img src="https://img.shields.io/maven-central/v/io.github.baileyseye/barge-spring-boot-starter.svg?label=Maven%20Central" alt="Maven Central"></a>
+  <img src="https://img.shields.io/badge/Java-17%2B-orange?logo=openjdk&logoColor=white" alt="Java 17+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
+</p>
+
+<p align="center">Односторонняя миграция данных Oracle → PostgreSQL для Spring Boot.</p>
+
+Требуются Java 17+ и Spring Boot 4.2.x.
+
+Это одноджарный Spring Boot starter, который переносит данные из Oracle в PostgreSQL почти без
+кода в приложении:
+
+```yaml
+barge:
+  migration:
+    source:
+      url: jdbc:oracle:thin:@//oracle-host:1521/FREEPDB1
+      username: app
+      password: secret
+```
+
+Это вся обязательная конфигурация. Starter обнаруживает таблицы Oracle, сопоставляет их с таблицами
+PostgreSQL по имени, читает строки порциями, записывает их через `COPY`, проверяет агрегированную
+статистику и регистрирует каждую задачу в таблице аудита `migration_job`.
+
+```
+io.github.baileyseye:barge-spring-boot-starter:0.3.2
+```
+
+## Возможности
+
+- Обнаружение метаданных Oracle (таблицы, столбцы, первичные ключи).
+- Сопоставление типов Oracle → PostgreSQL для `NUMBER`, `FLOAT`, `BINARY_FLOAT`/`BINARY_DOUBLE`,
+  `VARCHAR2`/`NVARCHAR2`, `CHAR`/`NCHAR`, `CLOB`/`NCLOB`, `BLOB`/`RAW`, `DATE`, `TIMESTAMP`,
+  `TIMESTAMP WITH TIME ZONE`, `INTERVAL` и `ROWID`.
+- Порционное чтение из Oracle с keyset-пагинацией (курсор только вперёд).
+- Быстрая запись в PostgreSQL через `COPY`; автоматический откат к JDBC-батчам, если драйвер
+  PostgreSQL отсутствует.
+- Значения CLOB/BLOB передаются потоком в `COPY` в однопоточном режиме; параллельный диапазонный
+  режим материализует по одной странице за раз, чтобы LOB-локаторы оставались действительными после
+  освобождения соединения с источником.
+- Только начальная загрузка: строки вставляются через `COPY`, и количество скопированных строк
+  проверяется.
+- Порядок таблиц определяется по внешним ключам PostgreSQL; циклические ключи допускаются, если
+  pre-load SQL-скрипт удаляет ограничения.
+- Возобновление прерванной начальной загрузки с `MAX(primary key)`.
+- Необязательная параллельная загрузка по диапазонам ключей с возобновлением для каждого диапазона.
+- Необязательное сопоставление таблиц и столбцов источника и цели.
+- Необязательные pre-load и post-load SQL-скрипты, выполняемые на целевой базе.
+- Необязательный `VACUUM (ANALYZE)` после фазы проверки.
+- Агрегированная проверка после загрузки: количество строк, не-NULL и различных значений, числовые
+  суммы, MIN/MAX, длина текстовых/бинарных значений и количество true для булевых.
+- Сравнение мультимножественных контрольных сумм SHA-256 по всей таблице между источником и целью.
+- Проверка позиции identity/sequence относительно `MAX(column)`.
+- Проверка простоя источника Oracle и снятие SCN вокруг загрузки с мягким откатом по SCN.
+- Надёжный аудит задач, прогресс и отмена.
+- Нет встроенного REST-слоя; публичный API управления — `MigrationRunner`.
+- Любой внутренний бин можно заменить пользовательским `@Bean`.
+
+## Поддержка типов
+
+Встроенный ридер поддерживает перечисленные выше типы Oracle. Значения сравниваются так:
+
+- Завершающие пробелы `CHAR`/`NCHAR` игнорируются с обеих сторон, потому что Oracle дополняет
+  значение пробелами, а PostgreSQL хранит `char(n)` без завершающих пробелов.
+- `RAW` и `BLOB` сравниваются как байты; `CLOB` сравнивается как текст UTF-8.
+- `TIMESTAMP WITH TIME ZONE` сравнивается как момент времени, независимо от часового пояса
+  JDBC-сессии.
+- `INTERVAL DAY TO SECOND` и `INTERVAL YEAR TO MONTH` сравниваются по нормализованной
+  длительности/периоду.
+- Oracle `DATE`, отображённый в PostgreSQL `date`, загружается и сравнивается с точностью до даты.
+  Oracle `DATE` также несёт компонент времени, поэтому отображайте его в `timestamp` (например,
+  переопределением типа столбца или собственным маппером), если время нужно сохранить; тогда
+  контрольная сумма сравнивает полный timestamp.
+
+Следующие типы Oracle отклоняются ещё на этапе планирования, а не посреди загрузки:
+
+- `XMLTYPE` — драйверу Oracle JDBC нужен Oracle XDB (`oracle.xdb.XMLType`), который этот starter не
+  поставляет. Исключите столбец или предоставьте собственный `TablePlanner`/`RowReader`; добавления
+  одного XDB для встроенного планировщика недостаточно.
+- `TIMESTAMP WITH LOCAL TIME ZONE` — встроенное сопоставление не может сохранить одновременно
+  локальное для сессии значение и стабильный момент времени. Используйте
+  `TIMESTAMP WITH TIME ZONE` или собственный ридер.
+- Столбцы Oracle `ARRAY` и объектные (`STRUCT`) — при необходимости отобразите их в скалярные типы
+  PostgreSQL с помощью собственного ридера/писателя.
+
+## Быстрый старт
+
+### 1. Зависимость
+
+Gradle:
+
+```kotlin
+implementation("io.github.baileyseye:barge-spring-boot-starter:0.3.2")
+```
+
+Maven:
+
+```xml
+<dependency>
+  <groupId>io.github.baileyseye</groupId>
+  <artifactId>barge-spring-boot-starter</artifactId>
+  <version>0.3.2</version>
+</dependency>
+```
+
+### 2. Драйверы
+
+Драйвер Oracle распространяется по ограничительной лицензии, поэтому он **необязательный** и
+никогда не подтягивается транзитивно. Добавьте его самостоятельно вместе с драйвером PostgreSQL:
+
+```kotlin
+runtimeOnly("com.oracle.database.jdbc:ojdbc11")
+runtimeOnly("org.postgresql:postgresql")
+```
+
+```xml
+<dependency>
+  <groupId>com.oracle.database.jdbc</groupId>
+  <artifactId>ojdbc11</artifactId>
+  <scope>runtime</scope>
+</dependency>
+<dependency>
+  <groupId>org.postgresql</groupId>
+  <artifactId>postgresql</artifactId>
+  <scope>runtime</scope>
+</dependency>
+```
+
+### 3. Минимальная конфигурация
+
+```yaml
+spring:
+  datasource:                       # the starter reuses this DataSource for PostgreSQL
+    url: jdbc:postgresql://localhost:5432/app
+    username: postgres
+    password: postgres
+
+barge:
+  migration:
+    source:
+      url: jdbc:oracle:thin:@//localhost:1521/FREEPDB1
+      username: app
+      password: secret
+```
+
+### 4. Запуск
+
+```yaml
+barge:
+  migration:
+    run-on-startup:
+      enabled: true
+```
+
+или внедрите runner:
+
+```java
+@Service
+public class MigrationLauncher {
+
+  private final MigrationRunner runner;
+
+  public MigrationLauncher(MigrationRunner runner) {
+    this.runner = runner;
+  }
+
+  public void migrateEverything() {
+    MigrationReport report = runner.runAll();
+  }
+
+  public String migrateOneTableInBackground() {
+    return runner.runAsync("APP_USERS");
+  }
+}
+```
+
+## Демо
+
+[`samples/demo-app`](samples/demo-app) — запускаемое сквозное демо: Docker поднимает Oracle Database
+Free 23 с 100 пользователями и 1000 заказами плюс PostgreSQL с целевой схемой, после чего приложение
+выполняет одноразовую миграцию без собственного кода миграции. Смотрите
+[README демо](samples/demo-app/README.md): там две команды Docker, ожидаемый вывод и проверочные
+запросы.
+
+## Три способа запустить миграцию
+
+### 1. Программно
+
+| Метод | Результат |
+|---|---|
+| `runner.runAll()` | Синхронная миграция всех подходящих таблиц |
+| `runner.run("APP_USERS")` | Синхронная миграция одной таблицы |
+| `runner.runAsync()` | Идентификатор задачи; миграция продолжается в пуле задач |
+| `runner.runAsync("APP_USERS")` | Идентификатор задачи для одной таблицы |
+| `runner.getJob(jobId)` | Текущий прогресс/статус |
+| `runner.getStatus(jobId)` | `RUNNING`, `SUCCEEDED`, `FAILED`, `CANCELLED` |
+| `runner.cancel(jobId)` | Запрос отмены между порциями |
+| `runner.listJobs(20)` | История аудита |
+
+### 2. При старте приложения
+
+```yaml
+barge:
+  migration:
+    run-on-startup:
+      enabled: true
+      # table: APP_USERS   # optional; empty means all tables
+```
+
+Миграция выполняется асинхронно после `ApplicationReadyEvent`, поэтому старт приложения не
+блокируется. Advisory-блокировка уровня сессии PostgreSQL гарантирует, что одновременно мигрирует
+только один экземпляр. Блокировка удерживается на выделенном соединении; между порциями starter
+проверяет, что соединение ещё живо, и при потере блокировки переподключается и заново захватывает
+тот же ключ. Если за это время блокировку захватил другой экземпляр, задача завершается с ошибкой,
+вместо того чтобы продолжать без межэкземплярной защиты.
+
+Блокировка уровня сессии несовместима с transaction pooling в pgbouncer (и аналогичными пулерами
+уровня транзакций): backend-сессия может смениться между транзакциями, и блокировка может исчезнуть,
+пока миграция продолжается. Для pgbouncer используйте session pooling или прямое соединение с целью
+для миграции либо отключите `lock.enabled` и обеспечьте одноэкземплярное выполнение извне. Это важно
+для развёртываний в Kubernetes, где перезапуск пода — обычный способ восстановления после сбоя.
+
+### 3. Собственный REST в хостовом приложении
+
+Starter намеренно не поставляет web-слой. Если приложению нужно управление по HTTP, оно может
+построить тонкий контроллер поверх `MigrationRunner` и защитить его собственной конфигурацией
+безопасности:
+
+```java
+@RestController
+@RequestMapping("/admin/migration")
+class MigrationAdminController {
+
+  private final MigrationRunner runner;
+
+  MigrationAdminController(MigrationRunner runner) {
+    this.runner = runner;
+  }
+
+  @PostMapping("/run")
+  JobSnapshot run(@RequestParam(required = false) String table) {
+    String jobId = table == null ? runner.runAsync() : runner.runAsync(table);
+    return runner.getJob(jobId);
+  }
+
+  @GetMapping("/status/{jobId}")
+  JobSnapshot status(@PathVariable String jobId) {
+    return runner.getJob(jobId);
+  }
+}
+```
+
+Аутентификация, авторизация, ограничение частоты запросов и сетевая экспозиция полностью лежат на
+хостовом приложении.
+
+## Справочник по конфигурации
+
+Все свойства находятся под `barge.migration`.
+
+| Свойство | По умолчанию | Описание |
+|---|---|---|
+| `enabled` | `true` | Главный переключатель всего starter |
+| `chunk-size` | `5000` | Строк на порцию чтения/записи |
+| `parallelism` | `1` | Рабочих потоков для асинхронных задач |
+| `shutdown-timeout-seconds` | `30` | Сколько ждать завершения при остановке и очистки range-воркеров после сбоя |
+| `range-load-timeout-seconds` | `0` | Максимальное ожидание всех диапазонов одной таблицы; `0` — без ограничения |
+| `fetch-size` | `1000` | Размер выборки Oracle JDBC |
+| `include-tables` | пусто | Белый список таблиц источника; пусто — все |
+| `exclude-tables` | пусто | Пропускаемые таблицы; поддерживается завершающий шаблон-префикс `*` |
+| `table-mapping.<SOURCE>` | — | Загрузить таблицу источника в таблицу цели с другим именем |
+| `column-mapping.<SOURCE>.<SOURCE_COL>` | — | Сопоставить столбец источника столбцу цели |
+| `pre-load-sql` | — | SQL-скрипт цели, выполняемый перед загрузкой |
+| `post-load-sql` | — | SQL-скрипт цели, выполняемый после загрузки и проверки источника |
+| `failure-sql` | — | Скрипт компенсации по мере возможности, когда задача падает после pre-load SQL |
+| `truncate-before-load` | `false` | Очищать целевые таблицы перед начальной загрузкой |
+| `resume-enabled` | `false` | Продолжать с `MAX(primary key)` |
+| `range-parallelism` | `1` | Параллельных диапазонов ключей на таблицу; `1` — один поток |
+| `validate-after-load` | `true` | Сравнивать агрегаты источника и цели |
+| `validate-checksums` | `true` | Сравнивать мультимножественные контрольные суммы SHA-256 по всей таблице (полное сканирование обеих сторон) |
+| `validate-sequences` | `true` | Проверять `last_value >= MAX(column)` для identity/sequence |
+| `fail-on-validation-mismatch` | `true` | Завершать задачу с ошибкой при расхождении проверки |
+| `analyze-after-load` | `true` | Выполнять `ANALYZE` для каждой загруженной таблицы |
+| `vacuum-after-load` | `false` | Выполнять `VACUUM (ANALYZE)` после фазы проверки |
+| `source.url` | — | **Обязательно.** JDBC URL Oracle |
+| `source.username` | — | **Обязательно.** Пользователь Oracle |
+| `source.password` | — | **Обязательно.** Пароль Oracle |
+| `source.driver-class-name` | авто | Класс драйвера Oracle |
+| `source.schema` | username | Схема Oracle |
+| `source.max-pool-size` | `5` | Размер пула источника (Hikari, если доступен) |
+| `source.min-idle` | `1` | Минимальное число idle-соединений пула источника |
+| `source.connection-timeout` | `30000` | Таймаут пула источника, мс |
+| `source-guard.enabled` | `true` | Проверять источник Oracle вокруг загрузки |
+| `source-guard.require-idle` | `true` | Завершать с ошибкой, если в схеме источника есть активные пользовательские сессии |
+| `source-guard.capture-scn` | `true` | Снимать и логировать SCN Oracle |
+| `source-guard.require-scn` | `false` | Завершать с ошибкой, если SCN не читается; `false` — логировать предупреждение и продолжать |
+| `source-guard.fail-on-scn-change` | `false` | Завершать с ошибкой, если SCN изменился во время загрузки |
+| `target.datasource-bean-name` | — | Переиспользовать конкретный бин `DataSource` |
+| `target.url` | — | Создать выделенный DataSource цели |
+| `target.username` / `password` | — | Используются вместе с `target.url` |
+| `target.driver-class-name` | авто | Класс драйвера PostgreSQL |
+| `target.schema` | текущая схема | Схема PostgreSQL |
+| `target.max-pool-size` | `5` | Размер пула цели |
+| `target.min-idle` | `1` | Минимальное число idle-соединений пула цели |
+| `target.connection-timeout` | `30000` | Таймаут пула цели, мс |
+| `retry.max-attempts` | `3` | Попыток на порцию; повторяются только транзиентные SQLState 08/40/53 и транзиентные ошибки доступа к данным |
+| `retry.initial-backoff` | `500ms` | Начальная пауза перед повтором |
+| `retry.max-backoff` | `5s` | Максимальная пауза перед повтором |
+| `run-on-startup.enabled` | `false` | Запустить задачу на `ApplicationReadyEvent` |
+| `run-on-startup.table` | — | Ограничить задачу при старте одной таблицей |
+| `run-on-startup.exit-after-completion` | `false` | Выполнять синхронно, закрыть контекст и вызвать `System.exit(0/1)` |
+| `bootstrap.enabled` | `true` | Создавать таблицу аудита при старте |
+| `audit.table-name` | `migration_job` | Имя таблицы аудита в схеме цели; таблица версий — `<name>_schema` |
+| `lock.enabled` | `true` | Advisory-блокировка миграции уровня сессии PostgreSQL (требует session pooling или прямого соединения) |
+| `lock.key` | `7346287123456789` | Ключ advisory-блокировки, одинаковый на всех экземплярах |
+
+Если `source.url` пуст, приложение падает с понятной ошибкой конфигурации, а не молча ничего не
+делает.
+
+### Source guard (контроль источника)
+
+Режим по умолчанию `initial-load` предполагает, что источник остановлен. Перед загрузкой starter
+считает активные пользовательские сессии в схеме источника Oracle и падает, если они есть. После
+загрузки он проверяет снова и снимает SCN источника. Для этого нужны права:
+
+```sql
+GRANT SELECT ON SYS.V_$SESSION TO <oracle_user>;
+GRANT SELECT ON SYS.V_$DATABASE TO <oracle_user>;
+-- or, where available:
+GRANT SELECT_CATALOG_ROLE TO <oracle_user>;
+```
+
+Изменения SCN логируются, но по умолчанию не приводят к ошибке задачи, потому что SCN двигает и
+посторонняя активность базы. Установите `source-guard.fail-on-scn-change=true`, чтобы изменение было
+фатальным, или отключите guard через `source-guard.enabled=false`, когда выдать гранты невозможно.
+
+Проверка простоя ограничена настроенной схемой источника. Сессия, подключённая к другой схеме, всё
+равно может писать в те же таблицы; проверка SCN — единственный глобальный сигнал, и по умолчанию
+она не фатальна. Для строгой начальной загрузки установите
+`source-guard.fail-on-scn-change=true` и убедитесь, что схема источника — единственный писатель.
+Starter логирует однократное предупреждение, когда эти две настройки сочетаются в нестрогой
+конфигурации.
+
+При снятии SCN guard сначала вызывает `DBMS_FLASHBACK.GET_SYSTEM_CHANGE_NUMBER`, затем откатывается к
+`SELECT CURRENT_SCN FROM V$DATABASE`. Если оба способа не сработали и
+`source-guard.require-scn=false` (по умолчанию), он логирует предупреждение и продолжает без SCN;
+`require-scn=true` сохраняет строгое поведение и прерывает задачу. Проверка активных сессий этим
+откатом никогда не ослабляется.
+
+## SQL до и после загрузки
+
+При миграции с простоем целевой схеме часто нужна подготовка перед загрузкой и восстановление после
+неё. Настройте один или оба скрипта:
+
+```yaml
+barge:
+  migration:
+    pre-load-sql: classpath:sql/drop-constraints.sql
+    post-load-sql: file:/opt/migration/recreate-indexes.sql
+```
+
+Поддерживаются ресурсы `classpath:` и `file:`. Каждый скрипт читается как UTF-8, ведущий BOM
+удаляется, а весь скрипт выполняется в одной транзакции цели. Используйте pre-load SQL для удаления
+индексов и внешних ключей, а post-load SQL — для их пересоздания. Поскольку скрипт транзакционный,
+не помещайте в него `CREATE INDEX CONCURRENTLY` или `VACUUM`; для загрузки с простоем используйте
+обычный `CREATE INDEX`, а для очистки — `vacuum-after-load`.
+
+Post-load скрипт выполняется только после загрузки таблиц и успешной проверки источника. Неудачная
+или отменённая загрузка никогда не запускает его автоматически.
+
+Поскольку pre-load SQL коммитится до первого COPY, последующий сбой может оставить цель без
+удалённых ограничений или индексов. Настройте `failure-sql` для компенсации по мере возможности:
+
+```yaml
+barge:
+  migration:
+    pre-load-sql: classpath:sql/drop-constraints.sql
+    post-load-sql: classpath:sql/recreate-indexes.sql
+    failure-sql: classpath:sql/recreate-indexes.sql
+```
+
+`failure-sql` выполняется только когда pre-load SQL успешно применился, post-load SQL не завершился,
+а задача затем упала. Делайте его идемпотентным (`DROP INDEX IF EXISTS`, `CREATE INDEX IF NOT EXISTS`);
+сбой компенсации логируется и прикрепляется как suppressed-исключение к исходной ошибке миграции,
+которая всё равно пробрасывается. Это по-прежнему компенсация по мере возможности: падение процесса
+между pre-load SQL и компенсацией требует runbook оператора.
+
+Состояние цели проверяется до запуска pre-load скрипта. Если таблица не пуста и не включены ни
+truncate, ни resume, задача падает до удаления каких-либо ограничений. Truncate, когда включён,
+выполняется после pre-load скрипта.
+
+Порядок фаз: advisory-блокировка, снятие состояния источника, планирование, проверка состояния цели,
+pre-load SQL, truncate цели (только если включён), загрузка, проверка источника, post-load SQL,
+проверка, vacuum.
+
+`VACUUM` должен выполняться вне транзакции. Движок вызывает его именно так; если хостовое приложение
+вызывает `MigrationRunner` внутри собственной границы `@Transactional`, писатель PostgreSQL падает с
+понятной ошибкой конфигурации вместо запутанного серверного сообщения
+`VACUUM cannot run inside a transaction`.
+
+## Сопоставление таблиц и столбцов
+
+Имена источника и цели часто различаются. Оба сопоставления нечувствительны к регистру:
+
+```yaml
+barge:
+  migration:
+    table-mapping:
+      LEGACY_USERS: app_users
+    column-mapping:
+      LEGACY_USERS:
+        USER_ID: id
+        FULL_NAME: name
+```
+
+- Таблицы, отсутствующие в `table-mapping`, загружаются в таблицу цели с тем же именем в нижнем
+  регистре.
+- `include-tables` и `exclude-tables` всегда сопоставляются по имени **источника**.
+- Столбец цели, отсутствующий в источнике, допускается только если он nullable, имеет значение по
+  умолчанию или является identity-столбцом.
+- Столбец источника, отсутствующий в цели, игнорируется. Исключение — целочисленный первичный ключ
+  источника: ему нужен столбец цели напрямую или через `column-mapping`, иначе задача падает, чтобы
+  keyset-пагинация и ссылки в цели не ломались молча.
+- Задача также падает, если сопоставление указывает на несуществующую таблицу или столбец цели,
+  если сопоставление столбцов ссылается на несуществующий столбец источника, если два столбца
+  источника сопоставлены одному столбцу цели или если две таблицы источника сопоставлены одной
+  таблице цели.
+- Ключ `table-mapping` или `column-mapping` для несуществующей таблицы источника даёт
+  предупреждение в логе; ключи для исключённых таблиц не применяются.
+- Имена таблиц и столбцов цели должны соответствовать шаблону неквотированного SQL-идентификатора
+  `[A-Za-z_][A-Za-z0-9_$]*`. Квотированные идентификаторы с не-ASCII символами, ведущей цифрой или
+  пробелами внутри отклоняются намеренно: каждый идентификатор подставляется в генерируемый SQL, и
+  белый список сохраняет этот путь безопасным от инъекций. Сопоставьте такие объекты допустимому
+  неквотированному имени.
+
+## Параллельная загрузка по диапазонам
+
+`range-parallelism` разбивает пространство числового первичного ключа одной таблицы на независимые
+диапазоны и загружает их параллельно:
+
+```yaml
+barge:
+  migration:
+    range-parallelism: 4
+    chunk-size: 5000
+```
+
+Каждый диапазон возобновляется со своего `MAX(key)` в цели при `resume-enabled=true`, поэтому
+неудачную параллельную загрузку можно просто перезапустить. Таблицы без одного числового первичного
+ключа всегда загружаются одним потоком. Функция требует ридера, реализующего `RangeRowReader`, и
+писателя, поддерживающего возобновление диапазонов; встроенные ридер Oracle и писатель PostgreSQL
+это поддерживают. Пользовательские бины без такой поддержки обнаруживаются и загружаются одним
+потоком с предупреждением.
+
+При выделенном `target.url` значение `range-parallelism` должно укладываться в
+`source.max-pool-size` (одно соединение источника на диапазон), а `range-parallelism + 1` — в
+`target.max-pool-size` (дополнительное соединение удерживает advisory-блокировка); иначе проверка
+конфигурации падает. Когда DataSource цели общий, эти проверки пулов пропускаются; параллельная
+загрузка вместо этого логирует предупреждение о размерах. Обновления прогресса и аудита
+ограничиваются примерно одной записью в секунду, поэтому сообщаемые прогресс и ETA приблизительны.
+
+Обычная загрузка диапазонов **не** ограничена `shutdown-timeout-seconds`: медленной, но
+прогрессирующей таблице разрешено завершиться. Установите `range-load-timeout-seconds` в
+положительное значение, если нужен жёсткий верхний предел для всех диапазонов одной таблицы;
+значение по умолчанию `0` означает отсутствие ограничения. `shutdown-timeout-seconds` ограничивает
+только ожидание очистки после сбоя или отмены.
+
+При сбое или отмене загрузчик прерывает range-воркеры и ждёт их остановки до
+`shutdown-timeout-seconds`. Если воркер всё ещё не завершился, задача падает с явной ошибкой,
+пропускает компенсацию `failure-sql` и намеренно удерживает advisory-блокировку PostgreSQL до выхода
+JVM, чтобы вторая миграция не могла начаться, пока старый воркер, возможно, ещё пишет. После такой
+ошибки перезапустите процесс.
+
+## Проверка sequence
+
+После загрузки starter проверяет, что каждый identity/sequence столбец, о котором сообщает писатель
+цели, находится на уровне `MAX(column)` или выше. Таблица пропускается, если у неё нет столбцов на
+основе sequence или если настроенный писатель не предоставляет значения sequence. Установите
+`validate-sequences=false`, чтобы отключить проверку; проверка контрольных сумм независима и может
+оставаться включённой.
+
+## Поведение миграции
+
+- Целевые таблицы должны быть пустыми, если не задан `truncate-before-load` или `resume-enabled`.
+- Строки вставляются; `COPY` используется, когда присутствует PostgreSQL JDBC, и количество
+  скопированных строк сравнивается с размером порции. Без драйвера PostgreSQL писатель откатывается
+  к JDBC-батчам и проверяет реальные счётчики обновлений, возвращённые драйвером.
+- Без пула соединений в classpath starter логирует предупреждение и откатывается к
+  `DriverManagerDataSource`; тогда каждая порция открывает новое физическое соединение. В продакшене
+  добавьте `spring-boot-starter-jdbc` или другой пуловой `DataSource`.
+- Проверка контрольных сумм читает полностью таблицы источника и цели. При `validate-checksums=true`
+  (по умолчанию) закладывайте примерно двойной объём read I/O относительно загрузки; отключите её,
+  когда достаточно агрегированной проверки. Аддитивный мультимножественный хеш обнаруживает случайные
+  повреждения, а не злонамеренного писателя.
+- `runAsync` отправляет задачу в ограниченную очередь (100 задач). Когда она полна, вызов падает с
+  `MigrationConflictException`, а отклонённая попытка записывается в таблицу аудита.
+- Значения identity/sequence сдвигаются за `MAX(id)` после загрузки и по умолчанию проверяются.
+- `resume-enabled=true` продолжает с `MAX(primary key)`; таблицы без одного числового первичного
+  ключа должны быть пустыми.
+- Keyset-пагинации нужен числовой первичный ключ, укладывающийся в 64 бита. Для ключей `NUMBER` с
+  точностью выше 18 планировщик проверяет фактические `MIN`/`MAX`; таблица принимается, если каждое
+  значение укладывается в `Long`, иначе планирование падает с действенной ошибкой. Пользовательские
+  реализации `MetadataProvider`, не предоставляющие диапазон, сохраняют консервативное отклонение по
+  объявленной точности.
+- `post-load-sql` не выполняется, когда загрузка падает. `vacuum-after-load` выполняется после фазы
+  проверки и также выполняется при `validate-after-load=false`; расхождение проверки, настроенное как
+  фатальное, останавливает задачу до vacuum.
+
+## Рецепты развёртывания
+
+### Одноразовый Kubernetes Job / Jenkins
+
+Приложение-runner включает оба флага:
+
+```yaml
+spring:
+  main:
+    web-application-type: none
+
+barge:
+  migration:
+    source:
+      url: ${SOURCE_URL}
+      username: ${SOURCE_USER}
+      password: ${SOURCE_PASSWORD}
+      schema: ${SOURCE_SCHEMA}
+    include-tables:
+      - APP_USERS
+      - APP_ORDERS
+    resume-enabled: true          # or truncate-before-load: true; not both
+    validate-after-load: true
+    fail-on-validation-mismatch: true
+    source-guard:
+      enabled: true
+      require-idle: true
+      fail-on-scn-change: true
+    run-on-startup:
+      enabled: true
+      exit-after-completion: true
+```
+
+Приложение-runner — обычное приложение Spring Boot; [`samples/demo-app`](samples/demo-app) —
+рабочий пример. Starter — это библиотека, он не поставляет main-класс или драйверы баз данных.
+
+Kubernetes Job:
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: barge-migration
+spec:
+  parallelism: 1
+  completions: 1
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 300
+      containers:
+        - name: barge
+          image: registry.example.com/barge-runner:0.3.2
+          envFrom:
+            - secretRef:
+                name: barge-secrets      # SOURCE_URL, SOURCE_USER, SOURCE_PASSWORD
+            - configMapRef:
+                name: barge-config       # SOURCE_SCHEMA
+```
+
+- Оставляйте `parallelism: 1` и `completions: 1`; advisory-блокировка допускает одну миграцию за
+  раз.
+- `terminationGracePeriodSeconds` должен превышать самую долгую порцию плюс
+  `shutdown-timeout-seconds`. По SIGTERM starter отменяет работу между порциями и освобождает
+  блокировку до выхода JVM.
+- Повторный запуск требует `resume-enabled=true` (продолжить с `MAX(key)`) или
+  `truncate-before-load=true` (чистая перезагрузка). Без обоих непустая цель быстро падает с понятной
+  ошибкой.
+- `backoffLimit: 0` часто правильный первый выбор: изучите упавший Job, устраните причину и
+  перезапустите явно вместо слепых повторов.
+
+Jenkins:
+
+```groovy
+withEnv(['SOURCE_URL=...', 'SOURCE_SCHEMA=APP']) {
+  withCredentials([usernamePassword(credentialsId: 'barge-db',
+                                    usernameVariable: 'SOURCE_USER',
+                                    passwordVariable: 'SOURCE_PASSWORD')]) {
+    sh './gradlew clean bootJar'
+    sh 'java -jar build/libs/barge-runner.jar'
+  }
+}
+```
+
+JVM завершается с `0` только когда статус миграции `SUCCEEDED`; фатальное расхождение проверки,
+конфликт блокировки или неудачный SQL-скрипт дают `1`. Нефатальные расхождения проверки
+(`fail-on-validation-mismatch=false`) всё равно дают `0`; предупреждение есть в логах и в
+`report.validated`.
+
+### HTTP-эндпоинт (один экземпляр)
+
+Starter намеренно не поставляет web-слой. В одноэкземплярном приложении добавьте тонкий контроллер:
+
+```java
+@RestController
+@RequestMapping("/admin/migrations")
+class MigrationController {
+
+  private final MigrationRunner runner;
+
+  MigrationController(MigrationRunner runner) {
+    this.runner = runner;
+  }
+
+  @PostMapping
+  ResponseEntity<JobSnapshot> start() {
+    String jobId = runner.runAsync();
+    return ResponseEntity.accepted().body(runner.getJob(jobId));
+  }
+
+  @GetMapping("/{jobId}")
+  JobSnapshot status(@PathVariable String jobId) {
+    return runner.getJob(jobId);
+  }
+
+  @DeleteMapping("/{jobId}")
+  JobSnapshot cancel(@PathVariable String jobId) {
+    return runner.cancel(jobId);
+  }
+}
+```
+
+- Оставляйте `parallelism: 1`: starter рассчитан на одну активную миграцию и глобальную
+  advisory-блокировку.
+- `runAsync` возвращается сразу; никогда не вызывайте `runAll()` из потока HTTP-запроса.
+- `getJob` после перезапуска откатывается к таблице аудита. `cancel` работает на экземпляре,
+  владеющем задачей; этот рецепт предполагает одну реплику.
+- Защитите эндпоинт через Spring Security. У starter нет аутентификации, и он никогда не
+  проксирует учётные данные источника.
+- Отображайте `MigrationConflictException` в `409`, `MigrationJobNotFoundException` в `404`,
+  `MigrationConfigurationException` в `400`, а `MigrationValidationException` в `422`.
+- Полная асинхронная очередь также возвращает `MigrationConflictException`; отклонённая попытка
+  записывается в таблицу аудита.
+
+### Диагностика
+
+| Симптом | Что проверить |
+|---|---|
+| `Another migration is already running (PostgreSQL advisory lock is held)` | другой runner держит `lock.key`; дождитесь его или остановите, не запускайте параллельный Job |
+| `Target table ... is not empty` | выберите `truncate-before-load` или `resume-enabled`; они взаимоисключающие |
+| `Unable to check active Oracle sessions` | выдайте `SELECT ON V_$SESSION` / `V_$DATABASE` или отключите `source-guard.require-idle` |
+| `Primary key ... exceeds the 64-bit range` | фактические MIN/MAX не укладываются в `Long`; используйте более узкий ключ или собственный ридер |
+| Job выходит с `1` после проверки | `fail-on-validation-mismatch=true` сделал расхождение фатальным; смотрите `report`/аудит `error_message` |
+| SIGTERM убивает долгую миграцию | увеличьте `terminationGracePeriodSeconds`; используйте `resume-enabled`, чтобы перезапуск продолжил работу |
+| Таблица аудита не создаётся | у пользователя цели нет прав DDL; создайте таблицу заранее и задайте `bootstrap.enabled=false` |
+
+## Метрики и health
+
+Обе интеграции необязательны и активируются только при наличии соответствующих классов и бинов:
+
+- Micrometer: укажите приложению бин `MeterRegistry`; starter публикует
+  `barge.migration.jobs{status=...}`, `barge.migration.rows.loaded` и `barge.migration.duration`.
+- Actuator: при наличии `spring-boot-health` в classpath (приходит со starter Actuator)
+  `bargeMigrationHealthIndicator` проверяет Oracle и PostgreSQL запросом `SELECT 1`.
+
+Starter не подтягивает ни одну из этих зависимостей транзитивно.
+
+## Переопределение бинов
+
+Каждый внутренний компонент создаётся с `@ConditionalOnMissingBean`. Определите бин того же типа,
+чтобы заменить его:
+
+```java
+@Configuration
+class MigrationOverrides {
+
+  /** Custom type mapping. */
+  @Bean
+  OracleToPostgresTypeMapper oracleToPostgresTypeMapper() {
+    return new OracleToPostgresTypeMapper() {
+      @Override
+      public String map(ColumnMetadata column) {
+        if ("JSON_DOC".equalsIgnoreCase(column.name())) {
+          return "jsonb";
+        }
+        return super.map(column);
+      }
+    };
+  }
+
+  /** Custom source metadata (for example, a restricted catalog view). */
+  @Bean
+  MetadataProvider metadataProvider(DataSource oracleSourceDataSource,
+                                    JdbcTemplate oracleSourceJdbcTemplate,
+                                    BargeMigrationProperties properties) {
+    return new MyCatalogMetadataProvider(oracleSourceDataSource, oracleSourceJdbcTemplate, properties);
+  }
+}
+```
+
+Заменяемые типы: `OracleToPostgresTypeMapper`, `MetadataProvider`, `RowReader`, `TargetWriter`,
+`TablePlanner`, `MigrationValidator`, `OracleSourceGuard`, `ChunkRetryExecutor`,
+`MigrationAuditRepository`, `MigrationEngine`, `MigrationRunner` и `TaskExecutor` с именем
+`migrationJobExecutor`.
+
+## Таблица аудита
+
+Создаётся идемпотентно в схеме цели:
+
+```sql
+CREATE TABLE IF NOT EXISTS migration_job (
+  job_id VARCHAR(64) PRIMARY KEY,
+  mode VARCHAR(32) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  requested_table VARCHAR(255),
+  current_table VARCHAR(255),
+  tables_total INTEGER,
+  tables_completed INTEGER NOT NULL DEFAULT 0,
+  rows_loaded BIGINT NOT NULL DEFAULT 0,
+  error_message TEXT,
+  started_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  finished_at TIMESTAMP WITH TIME ZONE,
+  updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+```
+
+Имя таблицы настраивается через `barge.migration.audit.table-name` (по умолчанию `migration_job`);
+таблица версии схемы — `<table-name>_schema`. При старте применяются идемпотентные обновления
+`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, поэтому таблица аудита, созданная более старой версией,
+остаётся рабочей. Версия новее, чем поддерживает starter, даёт понятную ошибку вместо записи в
+неизвестную схему. При `bootstrap.enabled=false` создайте обе таблицы (по DDL выше с настроенным
+именем) до первого запуска.
+
+## Ожидания к схеме
+
+Starter мигрирует **данные**. Целевые таблицы должны уже существовать (например, созданные Flyway
+или Liquibase). Для таблицы источника `APP_USERS` ожидается целевая таблица `app_users`; имена
+столбцов сопоставляются без учёта регистра.
+
+## Лицензирование драйвера Oracle
+
+Драйверы Oracle JDBC распространяются по Oracle Free Use Terms and Conditions / лицензии OTN. Этот
+проект не поставляет драйвер Oracle и не зависит от него транзитивно. Зависимость объявлена как
+`<optional>true</optional>` в опубликованном POM; каждый потребитель должен сам получить и добавить
+`ojdbc11` (или совместимый драйвер) и соблюсти условия Oracle.
+
+Драйвер PostgreSQL необязателен по той же причине «принеси свой драйвер», хотя его лицензия
+разрешительная.
+
+## Тестирование
+
+Набор тестов на Testcontainers — часть репозитория starter и выполняется в CI мейнтейнера. Он **не**
+публикуется внутри jar starter, поэтому приложения, добавляющие зависимость, не скачивают и не
+запускают эти тесты. Потребители проверяют свою схему и данные своими тестами или одноразовым Job.
+
+Из этого репозитория (требуется Docker):
+
+```bash
+./gradlew test             # unit and auto-configuration tests
+./gradlew integrationTest  # Oracle Database Free + PostgreSQL Testcontainers
+```
+
+Интеграционный набор проверяет реальное поведение Oracle/PostgreSQL: матрицу типов, включая `CHAR`,
+`RAW`, `CLOB`/`BLOB`, `TIMESTAMP WITH TIME ZONE` и интервалы, параллельную загрузку диапазонов с LOB,
+порционирование, COPY, агрегированную проверку, полные контрольные суммы, возобновление,
+перезапуск identity и обновления схемы аудита.
+
+## Версионирование и совместимость
+
+Проект следует Semantic Versioning. Изменения публичного API документируются в
+[CHANGELOG.md](CHANGELOG.md); релизы до 1.0 всё ещё могут содержать ломающие изменения, но каждое
+указано явно. Jar объявляет `Automatic-Module-Name: io.github.baileyseye.migration`.
+
+### Совместимость со Spring Boot
+
+| Spring Boot | Starter | Статус |
+|---|---|---|
+| 4.2.x | 0.3.x | Поддерживается. Собирается и тестируется с 4.2.0 / Spring Framework 7.1.0. |
+| 4.2.x | 0.2.x | Предыдущий релиз. Та же база Boot 4.2; обновитесь до 0.3.x ради исправлений по надёжности. |
+| 3.5.x и раньше | 0.1.x | Legacy-линия. Публичные OSS-исправления безопасности для Spring 6.2/Boot 3.5 прекращены, поэтому 0.1.x сохраняет известные CVE Spring и Actuator. |
+
+Boot 4.0/4.1 не покрыты CI. Опубликованный POM объявляет 4.2.0, поэтому используйте линию 4.2.x.
+
+0.2.0 — ломающее изменение: Boot 4 перенёс `DataSourceAutoConfiguration`/`DataSourceBuilder` в
+`spring-boot-jdbc`, а API health Actuator — в `spring-boot-health`. Starter следует новым пакетам;
+приложения на Boot 3.5 должны оставаться на 0.1.x и планировать обновление.
+
+0.3.0 меняет поиск ключей в SPI `TargetWriter` и `RangeRowReader` с сентинела `Long.MIN_VALUE` на
+`OptionalLong` и добавляет метод по умолчанию `AdvisoryLock.verify()`. Пользовательским реализациям
+нужно возвращать `OptionalLong.empty()` для пустой таблицы или диапазона; метод по умолчанию
+`verify()` сохраняет совместимость существующих реализаций блокировки на уровне исходного кода.
+
+0.3.1 — патч-релиз для пути переподключения advisory-блокировки: очистка null-safe, когда
+блокировку не удаётся захватить заново, кэш разрешённых таблиц обновляется при каждом планировании, а
+полная асинхронная очередь сообщает один и тот же понятный конфликт вызывающему коду, таблице аудита и
+состоянию задачи в памяти.
+
+Опубликованный POM объявляет явные версии для четырёх API-зависимостей (Spring Boot autoconfigure
+4.2.0, Spring Boot JDBC 4.2.0, Spring JDBC 7.1.0, SLF4J 2.0.20) и для необязательных интеграций
+(ojdbc11 23.26.4.0.0, PostgreSQL 42.7.15, Spring Boot Health 4.2.0, Micrometer 1.18.0). Он **не**
+импортирует `spring-boot-dependencies`. Starter не должен ограничивать весь граф зависимостей Boot
+потребителя; используйте собственный BOM Spring Boot приложения и позвольте обычному разрешению
+зависимостей выбрать старшую версию. Необязательные интеграции остаются `provided`/`optional` в POM и
+никогда не подтягиваются транзитивно.
+
+## Сборка и публикация
+
+```bash
+./gradlew build                  # unit tests, jar, sources jar and javadoc jar
+./gradlew integrationTest        # Testcontainers: Oracle Database Free -> PostgreSQL (Docker required)
+./gradlew publishToMavenLocal    # install the current snapshot locally
+./gradlew publish                # publish a Maven Central compatible staging repository
+./gradlew bundleRelease          # build build/central-bundle/*.zip
+```
+
+`./gradlew build` также запускает `integrationTest`; тест Testcontainers автоматически пропускается,
+когда Docker недоступен. Checkstyle выполняется в рамках `check`. Версии зависимостей закреплены
+`gradle.lockfile`; обновляйте их осознанно через `./gradlew dependencies --write-locks`.
+
+Задача `publish` пишет в `build/staging-repo`. `bundleRelease` упаковывает его в zip для Maven Central
+Portal. Настройте подпись GPG через свойства Gradle:
+
+```properties
+signingKey=<ascii-armored-key>
+signingPassword=<passphrase>
+```
+
+Для релиза по тегу workflow GitHub Actions `.github/workflows/release.yml` выполняет подписанную
+сборку, загружает бандл как артефакт, отправляет его в Central Portal с
+`publishingType=AUTOMATIC`, когда настроен `CENTRAL_TOKEN`, и создаёт GitHub Release из
+соответствующего раздела `CHANGELOG.md` (сгенерированные заметки — запасной вариант). Ручной запуск
+`workflow_dispatch` собирает и загружает бандл, но не создаёт страницу релиза, потому что у него нет
+тега. Обязательные секреты репозитория:
+
+- `SIGNING_KEY` — приватный ключ GPG в ASCII-armored формате;
+- `SIGNING_PASSWORD` — парольная фраза GPG;
+- `CENTRAL_TOKEN` — токен пользователя Central Portal.
+
+POM уже содержит метаданные лицензии, SCM и разработчика. Версия релиза берётся из тега `v*` (или из
+входа `version` для ручных запусков) через `-PreleaseVersion`.
+
+## Структура репозитория
+
+```
+src/main/java/io/github/baileyseye/migration
+├── config/     properties + auto-configuration + startup hooks
+├── core/       metadata, type mapping, readers, writers, planner, validation, engine
+└── job/        runner, job state, audit repository
+
+src/test/java  unit tests + Testcontainers integration test
+samples/       standalone consumer example (not part of the build)
+```
+
+## Лицензия
+
+Apache License 2.0. См. [LICENSE](LICENSE).

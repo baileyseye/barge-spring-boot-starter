@@ -4,11 +4,14 @@
 
 <h1 align="center">Barge Spring Boot Starter</h1>
 
-<p align="center">
-  <a href="https://central.sonatype.com/artifact/io.github.baileyseye/barge-spring-boot-starter"><img alt="Maven Central" src="https://img.shields.io/maven-central/v/io.github.baileyseye/barge-spring-boot-starter.svg?label=Maven%20Central"></a>
-  <a href="https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Java 17+" src="https://img.shields.io/badge/Java-17%2B-blue.svg">
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache%202.0-blue.svg"></a>
+**[English](README.md)** · [Русский](README.ru.md)
+
+<p align="left">
+  <a href="https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml"><img src="https://github.com/baileyseye/barge-spring-boot-starter/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/github/v/release/baileyseye/barge-spring-boot-starter?display_name=tag" alt="Release">
+  <a href="https://central.sonatype.com/artifact/io.github.baileyseye/barge-spring-boot-starter"><img src="https://img.shields.io/maven-central/v/io.github.baileyseye/barge-spring-boot-starter.svg?label=Maven%20Central" alt="Maven Central"></a>
+  <img src="https://img.shields.io/badge/Java-17%2B-orange?logo=openjdk&logoColor=white" alt="Java 17+">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
 </p>
 
 <p align="center">One-way Oracle → PostgreSQL data migration for Spring Boot.</p>
