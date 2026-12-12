@@ -384,6 +384,57 @@ class TablePlannerTest {
   }
 
   @Test
+  void acceptsPlainNumberPrimaryKeyWhenActualValuesAreIntegralLongs() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(numberColumn("ID", 0, -127)));
+    when(targetWriter.listColumns("app")).thenReturn(List.of(column("id", Types.BIGINT)));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+    when(metadataProvider.numericRange("LEGACY", "ID"))
+      .thenReturn(Optional.of(new MetadataProvider.NumericRange(
+        BigDecimal.ONE, BigDecimal.valueOf(20))));
+
+    List<TablePlan> plans = planner.buildPlans(null);
+
+    assertThat(plans).singleElement().satisfies(plan -> assertThat(plan.keyset()).isTrue());
+  }
+
+  @Test
+  void rejectsPlainNumberPrimaryKeyWithFractionalValues() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(numberColumn("ID", 0, -127)));
+    when(targetWriter.listColumns("app")).thenReturn(List.of(column("id", Types.BIGINT)));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+    when(metadataProvider.numericRange("LEGACY", "ID"))
+      .thenReturn(Optional.of(new MetadataProvider.NumericRange(
+        BigDecimal.valueOf(1.5), BigDecimal.valueOf(2.5))));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("non-integral");
+  }
+
+  @Test
+  void rejectsPlainNumberPrimaryKeyAboveTheLongRange() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(numberColumn("ID", 0, -127)));
+    when(targetWriter.listColumns("app")).thenReturn(List.of(column("id", Types.BIGINT)));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+    when(metadataProvider.numericRange("LEGACY", "ID"))
+      .thenReturn(Optional.of(new MetadataProvider.NumericRange(
+        BigDecimal.ONE, BigDecimal.valueOf(Long.MAX_VALUE).add(BigDecimal.ONE))));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("64-bit range");
+  }
+
+  @Test
   void rejectsNumber19KeyWhenTheActualRangeIsUnknown() {
     givenTables("LEGACY");
     givenTargetTables("app");
@@ -446,5 +497,9 @@ class TablePlannerTest {
 
   private ColumnMetadata column(String name, int jdbcType, int size) {
     return new ColumnMetadata(name, "TYPE", jdbcType, size, 0, false, null, false);
+  }
+
+  private ColumnMetadata numberColumn(String name, int size, int scale) {
+    return new ColumnMetadata(name, "NUMBER", Types.NUMERIC, size, scale, false, null, false);
   }
 }

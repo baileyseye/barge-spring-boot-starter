@@ -9,13 +9,16 @@ import io.github.baileyseye.migration.config.BargeMigrationProperties;
 import io.github.baileyseye.migration.core.exception.MigrationConfigurationException;
 import io.github.baileyseye.migration.core.exception.MigrationConflictException;
 import io.github.baileyseye.migration.core.exception.MigrationException;
+import io.github.baileyseye.migration.core.model.JobStatus;
 import io.github.baileyseye.migration.core.model.MigrationReport;
+import io.github.baileyseye.migration.job.JobSnapshot;
 import io.github.baileyseye.migration.job.MigrationRunner;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -45,6 +48,8 @@ class StressAndEdgeCasesIT {
   private static final int STRESS_ROWS = 200_000;
   private static final int MANY_TABLES = 20;
   private static final int LOB_BYTES = 1_000_000;
+  private static final int WIDE_COLUMNS = 200;
+  private static final int CANCEL_ROWS = 100_000;
 
   @Container
   static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim")
@@ -99,6 +104,36 @@ class StressAndEdgeCasesIT {
       statement.execute("INSERT INTO nopk_src VALUES (1, 'n1')");
       statement.execute("INSERT INTO nopk_src VALUES (2, 'n2')");
 
+      statement.execute("CREATE TABLE plain_number_src (id NUMBER PRIMARY KEY, val VARCHAR2(20))");
+      statement.execute("INSERT INTO plain_number_src (id, val) "
+        + "SELECT LEVEL, 'v' || LEVEL FROM dual CONNECT BY LEVEL <= 20");
+
+      statement.execute("CREATE TABLE max_key_src (id NUMBER(19) PRIMARY KEY, val VARCHAR2(20))");
+      statement.execute("INSERT INTO max_key_src VALUES (9223372036854775805, 'a')");
+      statement.execute("INSERT INTO max_key_src VALUES (9223372036854775806, 'b')");
+      statement.execute("INSERT INTO max_key_src VALUES (9223372036854775807, 'c')");
+
+      statement.execute("CREATE TABLE overflow_src (id NUMBER(19) PRIMARY KEY, val VARCHAR2(20))");
+      statement.execute("INSERT INTO overflow_src VALUES (9223372036854775808, 'too-big')");
+
+      statement.execute("CREATE TABLE always_id_src (id NUMBER(10) PRIMARY KEY, val VARCHAR2(20))");
+      statement.execute("INSERT INTO always_id_src VALUES (1, 'a')");
+      statement.execute("INSERT INTO always_id_src VALUES (2, 'b')");
+      statement.execute("INSERT INTO always_id_src VALUES (3, 'c')");
+
+      statement.execute("CREATE TABLE cancel_src (id NUMBER(10) PRIMARY KEY, val VARCHAR2(50))");
+      statement.execute("INSERT INTO cancel_src (id, val) "
+        + "SELECT LEVEL, 'c' || LEVEL FROM dual CONNECT BY LEVEL <= 100000");
+
+      statement.execute("CREATE TABLE tz_src ("
+        + "id NUMBER(10) PRIMARY KEY, tstz TIMESTAMP(6) WITH TIME ZONE, ts TIMESTAMP(6))");
+      statement.execute("INSERT INTO tz_src VALUES (1, "
+        + "TIMESTAMP '2026-02-03 04:05:06.123456 +02:00', "
+        + "TIMESTAMP '2026-02-03 04:05:06.123456')");
+
+      statement.execute("CREATE TABLE empty_src (id NUMBER(10) PRIMARY KEY, val VARCHAR2(20))");
+      prepareWideSource(statement);
+
       for (int index = 0; index < MANY_TABLES; index++) {
         statement.execute("CREATE TABLE many_" + two(index) + " ("
           + "id NUMBER(10) PRIMARY KEY, parent_id NUMBER(10))");
@@ -132,6 +167,15 @@ class StressAndEdgeCasesIT {
       statement.execute("CREATE TABLE composite_src (a bigint, b bigint, val text, "
         + "PRIMARY KEY (a, b))");
       statement.execute("CREATE TABLE nopk_src (a bigint, val text)");
+      statement.execute("CREATE TABLE plain_number_src (id bigint PRIMARY KEY, val text)");
+      statement.execute("CREATE TABLE max_key_src (id bigint PRIMARY KEY, val text)");
+      statement.execute("CREATE TABLE overflow_target (id numeric(19) PRIMARY KEY, val text)");
+      statement.execute("CREATE TABLE always_id_src (id bigint GENERATED ALWAYS AS IDENTITY "
+        + "PRIMARY KEY, val text)");
+      statement.execute("CREATE TABLE cancel_src (id bigint PRIMARY KEY, val text)");
+      statement.execute("CREATE TABLE tz_src (id bigint PRIMARY KEY, tstz timestamptz, ts timestamp)");
+      statement.execute("CREATE TABLE empty_src (id bigint PRIMARY KEY, val text)");
+      prepareWideTarget(statement);
       statement.execute("CREATE TABLE many_00 (id bigint PRIMARY KEY, parent_id bigint)");
 
       for (int index = 1; index < MANY_TABLES; index++) {
@@ -329,6 +373,170 @@ class StressAndEdgeCasesIT {
     }
   }
 
+  @Test
+  void resumesAPlainNumberPrimaryKey() throws Exception {
+    try (HikariDataSource target = targetDataSource();
+         AnnotationConfigApplicationContext context = context(target, include("plain_number_src"))) {
+      MigrationRunner runner = context.getBean(MigrationRunner.class);
+
+      assertThat(runner.runAll().status()).isEqualTo("SUCCEEDED");
+      context.getBean(BargeMigrationProperties.class).setResumeEnabled(true);
+      MigrationReport resumed = runner.run("plain_number_src");
+
+      assertThat(resumed.status()).isEqualTo("SUCCEEDED");
+      assertThat(resumed.rowsLoaded()).isZero();
+      assertThat(jdbc(target).queryForObject("SELECT COUNT(*) FROM plain_number_src", Long.class))
+        .isEqualTo(20L);
+    }
+  }
+
+  @Test
+  void migratesTheLongMaxKeyWithParallelRanges() throws Exception {
+    try (HikariDataSource target = targetDataSource();
+         AnnotationConfigApplicationContext context = context(target,
+           Map.of("barge.migration.include-tables[0]", "max_key_src",
+             "barge.migration.range-parallelism", "4"))) {
+      MigrationReport report = context.getBean(MigrationRunner.class).runAll();
+
+      assertThat(report.status()).isEqualTo("SUCCEEDED");
+      assertThat(report.validated()).isTrue();
+      JdbcTemplate jdbc = jdbc(target);
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM max_key_src", Long.class)).isEqualTo(3L);
+      assertThat(jdbc.queryForObject("SELECT MAX(id) FROM max_key_src", Long.class))
+        .isEqualTo(Long.MAX_VALUE);
+    }
+  }
+
+  @Test
+  void rejectsANumber19KeyAboveTheLongRange() throws Exception {
+    try (HikariDataSource target = targetDataSource();
+         AnnotationConfigApplicationContext context = context(target,
+           Map.of("barge.migration.include-tables[0]", "overflow_src",
+             "barge.migration.table-mapping.OVERFLOW_SRC", "overflow_target"))) {
+      assertThatThrownBy(() -> context.getBean(MigrationRunner.class).runAll())
+        .isInstanceOf(MigrationException.class)
+        .hasMessageContaining("64-bit range");
+    }
+  }
+
+  @Test
+  void copiesIntoAGeneratedAlwaysIdentityTarget() throws Exception {
+    try (HikariDataSource target = targetDataSource();
+         AnnotationConfigApplicationContext context = context(target, include("always_id_src"))) {
+      MigrationReport report = context.getBean(MigrationRunner.class).runAll();
+
+      assertThat(report.status()).isEqualTo("SUCCEEDED");
+      JdbcTemplate jdbc = jdbc(target);
+      assertThat(jdbc.queryForList("SELECT id FROM always_id_src ORDER BY id", Long.class))
+        .containsExactly(1L, 2L, 3L);
+      assertThat(jdbc.queryForObject("SELECT last_value FROM always_id_src_id_seq", Long.class))
+        .isGreaterThanOrEqualTo(3L);
+    }
+  }
+
+  @Test
+  void cancelsMidLoadAndResumesWithoutLosingRows() throws Exception {
+    try (HikariDataSource target = targetDataSource();
+         AnnotationConfigApplicationContext context = context(target,
+           Map.of("barge.migration.include-tables[0]", "cancel_src",
+             "barge.migration.chunk-size", "100"))) {
+      MigrationRunner runner = context.getBean(MigrationRunner.class);
+      String jobId = runner.runAsync("cancel_src");
+      long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+      JobSnapshot snapshot = runner.getJob(jobId);
+
+      while (snapshot.status() == JobStatus.RUNNING && snapshot.rowsLoaded() == 0
+        && System.nanoTime() < deadline) {
+        Thread.sleep(5);
+        snapshot = runner.getJob(jobId);
+      }
+
+      assertThat(snapshot.status()).isEqualTo(JobStatus.RUNNING);
+      runner.cancel(jobId);
+      assertThat(runner.awaitActiveJobs(Duration.ofSeconds(120))).isTrue();
+      assertThat(runner.getStatus(jobId)).isEqualTo(JobStatus.CANCELLED);
+
+      context.getBean(BargeMigrationProperties.class).setResumeEnabled(true);
+      MigrationReport resumed = runner.run("cancel_src");
+
+      assertThat(resumed.status()).isEqualTo("SUCCEEDED");
+      assertThat(resumed.validated()).isTrue();
+      assertThat(jdbc(target).queryForObject("SELECT COUNT(*) FROM cancel_src", Long.class))
+        .isEqualTo((long) CANCEL_ROWS);
+    }
+  }
+
+  @Test
+  void migratesTimestampWithTimeZoneRegardlessOfTargetSessionZone() throws Exception {
+    try (HikariDataSource target = targetDataSource("SET TIME ZONE 'America/New_York'");
+         AnnotationConfigApplicationContext context = context(target, include("tz_src"))) {
+      MigrationReport report = context.getBean(MigrationRunner.class).runAll();
+
+      assertThat(report.status()).isEqualTo("SUCCEEDED");
+      assertThat(report.validated()).isTrue();
+      JdbcTemplate jdbc = jdbc(target);
+      assertThat(jdbc.queryForObject("SELECT tstz AT TIME ZONE 'UTC' FROM tz_src", Timestamp.class))
+        .isEqualTo(Timestamp.valueOf("2026-02-03 02:05:06.123456"));
+      assertThat(jdbc.queryForObject("SELECT ts FROM tz_src", Timestamp.class))
+        .isEqualTo(Timestamp.valueOf("2026-02-03 04:05:06.123456"));
+    }
+  }
+
+  @Test
+  void migratesAnEmptyTable() throws Exception {
+    try (HikariDataSource target = targetDataSource();
+         AnnotationConfigApplicationContext context = context(target,
+           Map.of("barge.migration.include-tables[0]", "empty_src",
+             "barge.migration.range-parallelism", "4"))) {
+      MigrationReport report = context.getBean(MigrationRunner.class).runAll();
+
+      assertThat(report.status()).isEqualTo("SUCCEEDED");
+      assertThat(report.rowsLoaded()).isZero();
+      assertThat(jdbc(target).queryForObject("SELECT COUNT(*) FROM empty_src", Long.class))
+        .isZero();
+    }
+  }
+
+  @Test
+  void migratesAWideTable() throws Exception {
+    try (HikariDataSource target = targetDataSource();
+         AnnotationConfigApplicationContext context = context(target, include("wide_src"))) {
+      MigrationReport report = context.getBean(MigrationRunner.class).runAll();
+
+      assertThat(report.status()).isEqualTo("SUCCEEDED");
+      assertThat(report.validated()).isTrue();
+      JdbcTemplate jdbc = jdbc(target);
+      assertThat(jdbc.queryForObject("SELECT c001 FROM wide_src", Integer.class)).isEqualTo(1);
+      assertThat(jdbc.queryForObject("SELECT c200 FROM wide_src", Integer.class)).isEqualTo(200);
+    }
+  }
+
+  private static void prepareWideSource(Statement statement) throws SQLException {
+    StringBuilder ddl = new StringBuilder("CREATE TABLE wide_src (id NUMBER(10) PRIMARY KEY");
+    StringBuilder insert = new StringBuilder("INSERT INTO wide_src (id");
+    StringBuilder values = new StringBuilder(") VALUES (1");
+
+    for (int index = 1; index <= WIDE_COLUMNS; index++) {
+      String column = three(index);
+      ddl.append(", c").append(column).append(" NUMBER(10)");
+      insert.append(", c").append(column);
+      values.append(", ").append(index);
+    }
+
+    statement.execute(ddl.append(")").toString());
+    statement.execute(insert.append(values).append(")").toString());
+  }
+
+  private static void prepareWideTarget(Statement statement) throws SQLException {
+    StringBuilder ddl = new StringBuilder("CREATE TABLE wide_src (id bigint PRIMARY KEY");
+
+    for (int index = 1; index <= WIDE_COLUMNS; index++) {
+      ddl.append(", c").append(three(index)).append(" numeric(10)");
+    }
+
+    statement.execute(ddl.append(")").toString());
+  }
+
   private static void insertLobRows() throws Exception {
     byte[] bigBlob = new byte[LOB_BYTES];
 
@@ -381,11 +589,19 @@ class StressAndEdgeCasesIT {
   }
 
   private static HikariDataSource targetDataSource() {
+    return targetDataSource(null);
+  }
+
+  private static HikariDataSource targetDataSource(String connectionInitSql) {
     HikariDataSource dataSource = new HikariDataSource();
     dataSource.setJdbcUrl(POSTGRES.getJdbcUrl());
     dataSource.setUsername(POSTGRES.getUsername());
     dataSource.setPassword(POSTGRES.getPassword());
     dataSource.setMaximumPoolSize(10);
+
+    if (connectionInitSql != null) {
+      dataSource.setConnectionInitSql(connectionInitSql);
+    }
 
     return dataSource;
   }
@@ -406,5 +622,9 @@ class StressAndEdgeCasesIT {
 
   private static String two(int value) {
     return String.format("%02d", value);
+  }
+
+  private static String three(int value) {
+    return String.format("%03d", value);
   }
 }

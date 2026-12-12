@@ -14,6 +14,10 @@ Prepared in the repository; not published to Maven Central yet.
 
 - JDBC metadata discovery filters `getColumns`/`getTables` rows by exact table and schema names.
   A table name containing `_` or `%` no longer merges columns from similarly named tables.
+- Unconstrained Oracle `NUMBER` primary keys are treated as integer keys when their actual MIN/MAX are
+  integral and fit 64 bits. `NUMBER` keys with fractional values or values beyond `Long` are rejected
+  during planning instead of silently disabling keyset/range/resume with a misleading "no primary
+  key" message.
 - PostgreSQL partitioned tables are discovered as targets. The partitioned parent is listed, while
   child partitions are excluded so a migration writes through the parent instead of into a partition.
 - Target `bit`/`varbit` columns are rejected during planning with an actionable message instead of
@@ -32,7 +36,8 @@ Prepared in the repository; not published to Maven Central yet.
 - The parallel-range LOB budget is checked before a LOB is materialized, so one oversized LOB is
   rejected before its full content is allocated.
 - Runtime hints use the `ClassLoader` passed to the registrar.
-- An empty plan reports `validated=false` instead of claiming that validation ran.
+- An empty plan reports `validated=false` and logs a warning naming the configuration to check,
+  instead of silently succeeding with zero tables (`include-tables` typos are now visible).
 - Chunk retries add up to 25% jitter, so parallel range workers do not retry in lockstep.
 - Reusing a shared target `DataSource` logs the extra advisory-lock connection requirement.
 
@@ -51,6 +56,8 @@ Prepared in the repository; not published to Maven Central yet.
   size the worker pool: empty ranges cost one indexed page query, and a pre-flight count is pure
   overhead on large tables. Heavily skewed keys can still load unevenly; use a custom reader or
   `range-parallelism: 1` for such tables.
+- Resume from `MAX(primary key)` is documented as assuming a contiguous target prefix; a gap below
+  the maximum is not detected when checksum validation is disabled.
 - The README documents partitioned targets, self-referencing foreign keys, JSON/JSONB checksum
   limits, shared-pool sizing and the remaining validation/COPY tradeoffs.
 

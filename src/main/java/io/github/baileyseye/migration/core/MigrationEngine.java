@@ -100,6 +100,9 @@ public class MigrationEngine {
       state.tablesTotal(plans.size());
 
       if (plans.isEmpty()) {
+        log.warn("Migration job {} has no tables to load; check include-tables, exclude-tables, "
+          + "table-mapping and the target schema", jobId);
+
         return new MigrationReport(jobId, mode, "SUCCEEDED", startedAt, Instant.now(), 0,
           false, List.of(), null);
       }

@@ -223,16 +223,22 @@ public class TablePlanner {
           + "keyset pagination stays disabled", sourceTable, sourceKeyMetadata.name());
       }
 
-      if (sourceKeyMetadata != null && targetKeyMetadata != null
-        && isIntegerKey(sourceKeyMetadata) && isIntegerKey(targetKeyMetadata)) {
-        if (exceedsLongRange(sourceKeyMetadata, sourceTable)) {
-          throw new MigrationException("Primary key '" + sourceTable + "." + sourceKeyMetadata.name()
-            + "' exceeds the 64-bit range supported by keyset pagination; use a narrower key "
-            + "or a custom reader");
-        }
+      if (sourceKeyMetadata != null && targetKeyMetadata != null) {
+        if (!isIntegerKey(sourceKeyMetadata) || !isIntegerKey(targetKeyMetadata)) {
+          log.warn("Primary key '{}.{}' is not an integer key (source type {}, target type {}); "
+            + "keyset pagination, range parallelism and resume stay disabled for table '{}'",
+            sourceTable, sourceKeyMetadata.name(), sourceKeyMetadata.typeName(),
+            targetKeyMetadata.typeName(), sourceTable);
+        } else {
+          if (exceedsLongRange(sourceKeyMetadata, sourceTable)) {
+            throw new MigrationException("Primary key '" + sourceTable + "."
+              + sourceKeyMetadata.name() + "' has non-integral values or exceeds the 64-bit range "
+              + "supported by keyset pagination; use a narrower integer key or a custom reader");
+          }
 
-        sourceKey = sourceKeyMetadata.name();
-        targetKey = targetKeyMetadata.name();
+          sourceKey = sourceKeyMetadata.name();
+          targetKey = targetKeyMetadata.name();
+        }
       }
     }
 
@@ -500,7 +506,17 @@ public class TablePlanner {
   }
 
   private boolean isIntegerKey(ColumnMetadata column) {
-    return INTEGER_KEY_TYPES.contains(column.jdbcType()) && column.decimalDigits() == 0;
+    if (!INTEGER_KEY_TYPES.contains(column.jdbcType())) {
+      return false;
+    }
+
+    if (column.jdbcType() == Types.NUMERIC || column.jdbcType() == Types.DECIMAL) {
+      // Oracle reports an unknown scale (a negative value such as -127) and size 0 for an
+      // unconstrained NUMBER. The actual MIN/MAX are checked by exceedsLongRange before use.
+      return column.decimalDigits() <= 0 || column.size() == 0;
+    }
+
+    return true;
   }
 
   private boolean isSystemTable(String table) {
@@ -514,8 +530,15 @@ public class TablePlanner {
   }
 
   private boolean exceedsLongRange(ColumnMetadata column, String table) {
-    if ((column.jdbcType() != Types.NUMERIC && column.jdbcType() != Types.DECIMAL)
-      || column.size() <= 18) {
+    if (column.jdbcType() != Types.NUMERIC && column.jdbcType() != Types.DECIMAL) {
+      return false;
+    }
+
+    int precision = column.size();
+    int scale = column.decimalDigits();
+    int effectivePrecision = precision <= 0 ? 0 : precision - Math.min(scale, 0);
+
+    if (effectivePrecision > 0 && effectivePrecision <= 18) {
       return false;
     }
 
@@ -528,9 +551,26 @@ public class TablePlanner {
 
     MetadataProvider.NumericRange values = range.get();
 
-    return (values.minimum() != null
-        && values.minimum().compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) < 0)
-      || (values.maximum() != null
-        && values.maximum().compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0);
+    if (values.minimum() == null && values.maximum() == null) {
+      return false;
+    }
+
+    if (values.minimum() == null || values.maximum() == null) {
+      return true;
+    }
+
+    return !isIntegral(values.minimum())
+      || !isIntegral(values.maximum())
+      || isOutsideLong(values.minimum())
+      || isOutsideLong(values.maximum());
+  }
+
+  private boolean isIntegral(BigDecimal value) {
+    return value.stripTrailingZeros().scale() <= 0;
+  }
+
+  private boolean isOutsideLong(BigDecimal value) {
+    return value.compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) < 0
+      || value.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0;
   }
 }

@@ -560,7 +560,8 @@ actionable message instead of overflowing; set the sequence manually in that cas
   `MigrationConflictException` and the rejected attempt is recorded in the audit table.
 - Identity/sequence values are moved past `MAX(id)` after the load and verified by default.
 - `resume-enabled=true` continues from `MAX(primary key)`; tables without a single numeric primary
-  key must be empty.
+  key must be empty. Resume assumes the target already contains a contiguous prefix of the key
+  range: a gap below `MAX(primary key)` is not detected unless checksum validation is enabled.
 - Keyset pagination needs a numeric primary key that fits in 64 bits. For `NUMBER` keys with
   precision above 18, the planner checks the actual `MIN`/`MAX`; the table is accepted when every
   value fits `Long`, otherwise planning fails with an actionable error. Custom `MetadataProvider`
