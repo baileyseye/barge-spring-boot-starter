@@ -70,7 +70,7 @@ public class MigrationAuditRepository {
         writeSchemaVersion(schemaTable);
       }
 
-      jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_migration_job_status ON "
+      jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS " + quote(statusIndexName()) + " ON "
         + table + " (status)");
       tableReady = true;
     } catch (DataAccessException exception) {
@@ -174,8 +174,9 @@ public class MigrationAuditRepository {
     try {
       jdbcTemplate.update(
         "UPDATE " + qualifiedTable()
-          + " SET current_table = ?, tables_total = ?, tables_completed = ?, rows_loaded = ?,"
-          + " updated_at = ? WHERE job_id = ?",
+          + " SET current_table = ?, tables_total = GREATEST(tables_total, ?),"
+          + " tables_completed = GREATEST(tables_completed, ?),"
+          + " rows_loaded = GREATEST(rows_loaded, ?), updated_at = ? WHERE job_id = ?",
         currentTable, tablesTotal, tablesCompleted, rowsLoaded, Timestamp.from(Instant.now()), jobId);
     } catch (DataAccessException exception) {
       throw new TargetAccessException("Unable to update the migration job record " + jobId, exception);
@@ -285,11 +286,35 @@ public class MigrationAuditRepository {
     String schema = properties.getTarget().getSchema();
 
     if (schema == null || schema.isBlank()) {
-      return "\"" + table.replace("\"", "\"\"") + "\"";
+      return quote(table);
     }
 
-    return "\"" + schema.replace("\"", "\"\"") + "\".\""
-      + table.replace("\"", "\"\"") + "\"";
+    return quote(schema) + "." + quote(table);
+  }
+
+  /**
+   * Derives a per-audit-table index name. The default table keeps the historical
+   * {@code idx_migration_job_status} name; custom names get their own index instead of silently
+   * reusing an index that belongs to another audit table in the same schema.
+   */
+  String statusIndexName() {
+    String table = tableName();
+    String safeTable = table.replaceAll("[^A-Za-z0-9_$]", "_");
+    String candidate = "idx_" + safeTable + "_status";
+
+    if (candidate.length() <= 63 && safeTable.equals(table)) {
+      return candidate;
+    }
+
+    String hash = Integer.toHexString(table.hashCode());
+    int prefixLength = 63 - "idx_".length() - hash.length() - "_status".length() - 1;
+    String prefix = safeTable.substring(0, Math.min(safeTable.length(), prefixLength));
+
+    return "idx_" + prefix + "_" + hash + "_status";
+  }
+
+  private String quote(String identifier) {
+    return "\"" + identifier.replace("\"", "\"\"") + "\"";
   }
 
   /** Persisted job view. */

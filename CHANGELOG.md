@@ -6,6 +6,50 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
+Prepared in the repository; not published to Maven Central yet.
+
+### Fixed
+
+- JDBC metadata discovery filters `getColumns`/`getTables` rows by exact table and schema names.
+  A table name containing `_` or `%` no longer merges columns from similarly named tables.
+- PostgreSQL partitioned tables are discovered as targets. The partitioned parent is listed, while
+  child partitions are excluded so a migration writes through the parent instead of into a partition.
+- Target `bit`/`varbit` columns are rejected during planning with an actionable message instead of
+  failing aggregate validation with a PostgreSQL `CASE` type error. Boolean detection now
+  distinguishes `bool`/`boolean` from `bit`/`varbit`.
+- Self-referencing foreign keys are no longer treated as a table cycle. The self-edge is logged and
+  ignored for table ordering; a forward reference may still need `pre-load-sql`.
+- Audit and in-memory job progress are monotonic: `updateProgress` uses `GREATEST`, the completed-table
+  counter is advanced before the final progress write, and `MigrationJobState` never decreases
+  `rowsLoaded`.
+- The audit status index name is derived from `audit.table-name`. Multiple audit tables in one
+  schema now each get their own index.
+- The parallel-range LOB budget is checked before a LOB is materialized, so one oversized LOB is
+  rejected before its full content is allocated.
+- Runtime hints use the `ClassLoader` passed to the registrar.
+- An empty plan reports `validated=false` instead of claiming that validation ran.
+- Chunk retries add up to 25% jitter, so parallel range workers do not retry in lockstep.
+- Range loading caps the number of ranges by the source row count when the reader supports it.
+- Reusing a shared target `DataSource` logs the extra advisory-lock connection requirement.
+
+### Added
+
+- `RangeRowReader.countRows` default method; `OracleRowReader` implements it with a bounded
+  `COUNT(*)` query. Custom readers remain source-compatible.
+- A planning warning when checksum validation is enabled for a target `json`/`jsonb` column, because
+  `jsonb` canonicalizes whitespace and key order and can produce false checksum mismatches.
+
+### Changed
+
+- `bit`/`varbit` target columns must be mapped to `boolean`, text or numeric; the built-in writer
+  and validators no longer accept them.
+- PostgreSQL child partitions are no longer valid standalone migration targets. Map the source table
+  to the partitioned parent.
+- The README documents partitioned targets, self-referencing foreign keys, JSON/JSONB checksum
+  limits, shared-pool sizing and the remaining validation/COPY tradeoffs.
+
 ## [0.4.0] - 2026-12-12
 
 ### Fixed
@@ -231,6 +275,7 @@ All notable changes to this project are documented here. The format follows
 - Optional Micrometer metrics, Actuator health, source-guard, retry and one-shot mode.
 - Spring Boot 3.5.x / Java 17 support.
 
+[0.5.0]: https://github.com/baileyseye/barge-spring-boot-starter/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.4.0
 [0.3.2]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.3.2
 [0.3.1]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.3.1

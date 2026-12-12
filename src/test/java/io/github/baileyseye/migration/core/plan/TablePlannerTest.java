@@ -292,6 +292,49 @@ class TablePlannerTest {
   }
 
   @Test
+  void acceptsSelfReferencingForeignKeyWithoutPreLoadSql() {
+    givenTables("EMPLOYEES");
+    givenTargetTables("employees");
+    givenColumns("EMPLOYEES", column("ID", Types.NUMERIC), column("MANAGER_ID", Types.NUMERIC));
+    givenColumns("employees", column("id", Types.BIGINT), column("manager_id", Types.BIGINT));
+    givenPrimaryKey("EMPLOYEES", "ID");
+    when(targetWriter.referencedTables("employees")).thenReturn(List.of("employees"));
+
+    List<TablePlan> plans = planner.buildPlans(null);
+
+    assertThat(plans).extracting(TablePlan::targetTable).containsExactly("employees");
+  }
+
+  @Test
+  void rejectsBitTargetColumnsDuringPlanning() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(column("ID", Types.NUMERIC)));
+    when(targetWriter.listColumns("app")).thenReturn(List.of(column("id", "bit", Types.BIT)));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("PostgreSQL bit");
+  }
+
+  @Test
+  void acceptsBooleanTargetColumns() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(column("ID", Types.NUMERIC)));
+    when(targetWriter.listColumns("app")).thenReturn(List.of(column("id", "bool", Types.BIT)));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.getTableMapping().put("LEGACY", "app");
+
+    List<TablePlan> plans = planner.buildPlans(null);
+
+    assertThat(plans).singleElement().satisfies(plan ->
+      assertThat(plan.columns()).extracting("targetTypeName").containsExactly("bool"));
+  }
+
+  @Test
   void findsSingleTableBySourceOrTargetName() {
     givenTables("LEGACY");
     givenTargetTables("app");

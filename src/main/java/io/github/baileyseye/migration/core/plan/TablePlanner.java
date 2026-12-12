@@ -29,8 +29,10 @@ import org.slf4j.LoggerFactory;
  * <p>Columns are matched case-insensitively unless an explicit column mapping is configured.
  * Target-only columns are allowed when they are nullable, have a default or are identity columns.
  * Tables are ordered by their target foreign keys so that parents are loaded first. A cyclic
- * foreign-key graph is accepted only when a pre-load SQL script is configured, because that script
- * is expected to drop the constraints.
+ * foreign-key graph between different tables is accepted only when a pre-load SQL script is
+ * configured, because that script is expected to drop the constraints. A self-reference is logged
+ * and ignored for ordering: it does not change the order of tables, although a forward reference
+ * can still fail while the table is loaded in primary-key order.
  */
 public class TablePlanner {
 
@@ -165,6 +167,8 @@ public class TablePlanner {
 
     List<ColumnPlan> columns = new ArrayList<>();
 
+    boolean checksumJson = false;
+
     for (ColumnMetadata targetColumn : targetColumns) {
       String targetLower = targetColumn.name().toLowerCase(Locale.ROOT);
       String sourceName = targetToSource.get(targetLower);
@@ -181,9 +185,20 @@ public class TablePlanner {
       ColumnMetadata sourceColumn = sourceByName.get(sourceName.toLowerCase(Locale.ROOT));
 
       if (sourceColumn != null) {
+        rejectUnsupportedTargetColumn(targetTable, targetColumn);
+        checksumJson = checksumJson
+          || (properties.isValidateAfterLoad() && properties.isValidateChecksums()
+            && isJsonColumn(targetColumn));
         columns.add(new ColumnPlan(sourceColumn.name(), targetColumn.name(),
           targetColumn.typeName()));
       }
+    }
+
+    if (checksumJson) {
+      log.warn("Table '{}' has a json/jsonb target column; checksum validation compares text "
+        + "values and jsonb canonicalizes whitespace and key order, so a valid load can still "
+        + "report a mismatch. Disable validate-checksums or provide a canonicalizing validator.",
+        targetTable);
     }
 
     Optional<PrimaryKeyMetadata> primaryKey = metadataProvider.primaryKey(sourceTable);
@@ -234,16 +249,22 @@ public class TablePlanner {
 
     for (TablePlan plan : plansByTarget.values()) {
       Set<String> parents = new LinkedHashSet<>();
+      String table = plan.targetTable().toLowerCase(Locale.ROOT);
 
       for (String referenced : targetWriter.referencedTables(plan.targetTable())) {
         String parent = referenced.toLowerCase(Locale.ROOT);
 
-        if (plansByTarget.containsKey(parent)) {
+        if (parent.equals(table)) {
+          log.warn("Target table '{}' has a self-referencing foreign key; the edge is ignored "
+            + "for table ordering. Rows are loaded in the reader's order (primary-key order for "
+            + "keyset loads), so a forward reference can still fail; use pre-load-sql to drop or "
+            + "defer the constraint.", plan.targetTable());
+        } else if (plansByTarget.containsKey(parent)) {
           parents.add(parent);
         }
       }
 
-      dependencies.put(plan.targetTable().toLowerCase(Locale.ROOT), parents);
+      dependencies.put(table, parents);
     }
 
     List<TablePlan> ordered = new ArrayList<>();
@@ -375,6 +396,28 @@ public class TablePlanner {
     }
 
     return null;
+  }
+
+  private void rejectUnsupportedTargetColumn(String targetTable, ColumnMetadata column) {
+    String typeName = column.typeName() == null
+      ? ""
+      : column.typeName().trim().toLowerCase(Locale.ROOT);
+
+    if (typeName.equals("bit") || typeName.startsWith("bit(") || typeName.equals("varbit")
+      || typeName.startsWith("bit varying")) {
+      throw new MigrationException("Target column '" + targetTable + "." + column.name()
+        + "' is PostgreSQL " + column.typeName() + ", which the built-in writer and validators "
+        + "do not support. Map it to a boolean, text or numeric target column, or provide a "
+        + "custom TablePlanner and validators.");
+    }
+  }
+
+  private boolean isJsonColumn(ColumnMetadata column) {
+    String typeName = column.typeName() == null
+      ? ""
+      : column.typeName().trim().toLowerCase(Locale.ROOT);
+
+    return typeName.equals("json") || typeName.equals("jsonb");
   }
 
   private void rejectUnsupportedColumn(String sourceTable, ColumnMetadata column) {

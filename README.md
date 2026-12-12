@@ -35,8 +35,11 @@ PostgreSQL tables by name, streams rows in chunks, writes them with `COPY`, vali
 statistics and records every job in the `migration_job` audit table.
 
 ```
-io.github.baileyseye:barge-spring-boot-starter:0.4.0
+io.github.baileyseye:barge-spring-boot-starter:0.5.0
 ```
+
+> 0.5.0 is prepared in this repository but is not published to Maven Central yet. Use 0.4.0 from
+> Central until the 0.5.0 release is published.
 
 ## Features
 
@@ -50,8 +53,9 @@ io.github.baileyseye:barge-spring-boot-starter:0.4.0
 - CLOB/BLOB values are streamed into `COPY` in single-stream mode; parallel range mode materializes
   one page at a time so LOB locators stay valid after the source connection is released.
 - Initial-load only: rows are inserted with `COPY`, and the number of copied rows is verified.
-- Table order derived from PostgreSQL foreign keys; cyclic keys are accepted when a pre-load SQL
-  script drops the constraints.
+- Table order derived from PostgreSQL foreign keys; cycles between tables are accepted when a pre-load
+  SQL script drops the constraints. A self-referencing foreign key is ignored for ordering and logged
+  as a warning.
 - Resume an interrupted initial load from `MAX(primary key)`.
 - Optional parallel key-range loading with per-range resume.
 - Optional source-to-target table and column mapping.
@@ -93,6 +97,20 @@ load:
 - Oracle `ARRAY` and object (`STRUCT`) columns — map them to PostgreSQL scalars with a custom
   reader/writer if needed.
 
+PostgreSQL target notes:
+
+- Partitioned tables are discovered through their parent. Child partitions are not listed as
+  standalone migration targets; map the source table to the partitioned parent and let PostgreSQL
+  route rows into the partitions.
+- `bit`/`varbit` target columns are rejected during planning. PostgreSQL JDBC reports both `boolean`
+  and `bit` as `Types.BIT`, and the built-in validation cannot distinguish them without the type
+  name. Map such columns to `boolean`, `text` or a numeric type, or provide custom planner and
+  validators.
+- A `json`/`jsonb` target column is compared textually by checksum validation. PostgreSQL `jsonb`
+  canonicalizes whitespace and key order, so a valid load can still report a checksum mismatch; the
+  planner logs a warning when this applies. Aggregate validation only checks non-null counts for JSON
+  columns.
+
 ## Quick start
 
 ### 1. Dependency
@@ -100,7 +118,7 @@ load:
 Gradle:
 
 ```kotlin
-implementation("io.github.baileyseye:barge-spring-boot-starter:0.4.0")
+implementation("io.github.baileyseye:barge-spring-boot-starter:0.5.0")
 ```
 
 Maven:
@@ -109,7 +127,7 @@ Maven:
 <dependency>
   <groupId>io.github.baileyseye</groupId>
   <artifactId>barge-spring-boot-starter</artifactId>
-  <version>0.4.0</version>
+  <version>0.5.0</version>
 </dependency>
 ```
 
@@ -465,17 +483,24 @@ as a single stream. The feature needs a reader that implements `RangeRowReader` 
 supports range resume; the built-in Oracle reader and PostgreSQL writer do. Custom beans without that
 support are detected and loaded with one stream, with a warning.
 
+Ranges are split by key span. When the built-in reader supports `RangeRowReader.countRows`, the
+loader caps the worker count by the source row count so a small table does not spawn mostly empty
+ranges. A heavily skewed key distribution can still make parallelism uneven; use a custom reader or
+`range-parallelism: 1` for such tables.
+
 With a dedicated `target.url`, `range-parallelism` must fit into `source.max-pool-size` (one source
 connection per range), while `range-parallelism + 1` must fit into `target.max-pool-size` (the extra
 connection is held by the advisory lock); configuration validation fails otherwise. When the target
-DataSource is shared, these pool checks are skipped; a parallel load logs a warning about sizing
-instead. Progress and audit updates are throttled to about one write per second, so reported progress
-and ETA are approximate.
+DataSource is shared, these pool checks are skipped; the starter logs a warning that the advisory lock
+holds one connection and the shared pool must provide at least `range-parallelism + 1` connections,
+plus a spare for audit and validation. Progress and audit updates are throttled to about one write per
+second, so reported progress and ETA are approximate.
 
 Parallel ranges materialize each page in memory before the source connection is released. Large LOBs
 can therefore multiply memory by `range-parallelism` and `chunk-size`. `max-lob-page-bytes` (default
-64 MB) fails the page with an actionable error instead of risking an `OutOfMemoryError`; reduce
-`chunk-size`/`range-parallelism` or load LOB-heavy tables as a single stream (`range-parallelism: 1`).
+64 MB) is reserved before a LOB is materialized, so an oversized LOB fails with an actionable error
+instead of risking an `OutOfMemoryError`; reduce `chunk-size`/`range-parallelism` or load LOB-heavy
+tables as a single stream (`range-parallelism: 1`).
 
 Chunk retries are reconciled for numeric-key tables: before a retry writes again, the writer counts
 rows in `(after, lastKey]` on the target. If the previous attempt committed but the client lost the
@@ -513,15 +538,21 @@ actionable message instead of overflowing; set the sequence manually in that cas
 - Rows are inserted; `COPY` is used when PostgreSQL JDBC is present, and the number of copied rows is
   compared with the chunk size. Without the PostgreSQL driver the writer falls back to JDBC batch
   inserts and verifies the real update counts returned by the driver.
-- Each chunk is committed in its own target transaction. Validation runs after all chunks, so a job
-  that fails validation or is cancelled after loading leaves already committed rows in the target;
-  use `truncate-before-load`/`resume-enabled` and a clean target for a retry.
+- Each chunk is committed in its own target transaction; this is the resume boundary and limits peak
+  write throughput. Validation runs after all chunks, so a job that fails validation or is cancelled
+  after loading leaves already committed rows in the target; use `truncate-before-load`/`resume-enabled`
+  and a clean target for a retry.
 - Without a connection pool on the classpath, the starter logs a warning and falls back to
   `DriverManagerDataSource`; every chunk then opens a new physical connection. Add
   `spring-boot-starter-jdbc` or another pooled `DataSource` in production.
 - Checksum validation reads the full source and target tables. With `validate-checksums=true`
   (default), plan for roughly twice the read I/O of the load; disable it when aggregate validation
   is sufficient. The additive multiset hash detects accidental corruption, not a malicious writer.
+- Aggregate validation includes `COUNT(DISTINCT column)` by default. On wide tables set
+  `validate-distinct-counts=false`; the remaining row/non-null/sum/min/max checks stay enabled.
+- Source and target validation scans run sequentially, source first. The starter does not parallelize
+  them, to avoid doubling the load on both databases.
+- `json`/`jsonb` values are compared textually by checksum validation; see the target notes above.
 - `runAsync` submits to a bounded queue (100 jobs). When it is full, the call fails with a
   `MigrationConflictException` and the rejected attempt is recorded in the audit table.
 - Identity/sequence values are moved past `MAX(id)` after the load and verified by default.
@@ -588,7 +619,7 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
         - name: barge
-          image: registry.example.com/barge-runner:0.4.0
+          image: registry.example.com/barge-runner:0.5.0
           envFrom:
             - secretRef:
                 name: barge-secrets      # SOURCE_URL, SOURCE_USER, SOURCE_PASSWORD

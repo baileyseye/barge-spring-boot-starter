@@ -18,6 +18,20 @@ public interface RangeRowReader extends RowReader {
   /** Returns the maximum key of a table, or empty when the table has no non-null keys. */
   OptionalLong maxKey(String table, String keyColumn);
 
+  /**
+   * Counts source rows in the inclusive key range. The default returns empty, which keeps custom
+   * readers backward compatible and lets the loader fall back to span-based range splitting.
+   *
+   * @since 0.5.0
+   */
+  default OptionalLong countRows(
+    String table,
+    String keyColumn,
+    long fromInclusive,
+    long toInclusive) {
+    return OptionalLong.empty();
+  }
+
   /** Reads up to {@code limit} rows inside {@code (afterKey, maxKeyInclusive]} ordered by key. */
   List<Map<String, Object>> readPage(
     String table,

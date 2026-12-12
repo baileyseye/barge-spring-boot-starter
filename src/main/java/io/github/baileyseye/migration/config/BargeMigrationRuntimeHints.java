@@ -9,15 +9,15 @@ public class BargeMigrationRuntimeHints implements RuntimeHintsRegistrar {
 
   @Override
   public void registerHints(RuntimeHints hints, ClassLoader classLoader) {
-    registerIfPresent(hints, "org.postgresql.PGConnection");
-    registerIfPresent(hints, "org.postgresql.copy.CopyManager");
-    registerIfPresent(hints, "oracle.jdbc.OracleDriver");
-    registerIfPresent(hints, "org.postgresql.Driver");
+    registerIfPresent(hints, classLoader, "org.postgresql.PGConnection");
+    registerIfPresent(hints, classLoader, "org.postgresql.copy.CopyManager");
+    registerIfPresent(hints, classLoader, "oracle.jdbc.OracleDriver");
+    registerIfPresent(hints, classLoader, "org.postgresql.Driver");
   }
 
-  private void registerIfPresent(RuntimeHints hints, String className) {
+  private void registerIfPresent(RuntimeHints hints, ClassLoader classLoader, String className) {
     try {
-      Class<?> type = Class.forName(className, false, getClass().getClassLoader());
+      Class<?> type = Class.forName(className, false, classLoader);
       hints.reflection().registerType(type, MemberCategory.INVOKE_PUBLIC_METHODS,
         MemberCategory.INVOKE_DECLARED_CONSTRUCTORS);
     } catch (ClassNotFoundException ignored) {

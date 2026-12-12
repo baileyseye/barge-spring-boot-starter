@@ -84,7 +84,21 @@ public class RangeTableLoader {
       return 0;
     }
 
-    int workers = Math.max(properties.getRangeParallelism(), 1);
+    int configuredWorkers = Math.max(properties.getRangeParallelism(), 1);
+    int workers = configuredWorkers;
+
+    if (configuredWorkers > 1) {
+      OptionalLong rowCount = countRows(reader, plan, sourceMin.getAsLong(), sourceMax.getAsLong());
+
+      if (rowCount != null && rowCount.isPresent()) {
+        if (rowCount.getAsLong() <= 0) {
+          return 0;
+        }
+
+        workers = (int) Math.min(configuredWorkers, rowCount.getAsLong());
+      }
+    }
+
     warnAboutSharedPool(workers);
     List<Range> ranges = RangeSplitter.split(sourceMin.getAsLong(), sourceMax.getAsLong(), workers);
 
@@ -377,6 +391,21 @@ public class RangeTableLoader {
       if (interrupted) {
         Thread.currentThread().interrupt();
       }
+    }
+  }
+
+  private OptionalLong countRows(
+    RangeRowReader reader,
+    TablePlan plan,
+    long minimum,
+    long maximum) {
+    try {
+      return reader.countRows(plan.sourceTable(), plan.sourceKeyColumn(), minimum, maximum);
+    } catch (RuntimeException exception) {
+      log.debug("Unable to count rows for range splitting of table {}; using the key span",
+        plan.targetTable(), exception);
+
+      return OptionalLong.empty();
     }
   }
 

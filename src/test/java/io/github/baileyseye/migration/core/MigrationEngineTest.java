@@ -87,6 +87,29 @@ class MigrationEngineTest {
   }
 
   @Test
+  void doesNotClaimValidationRanForAnEmptyPlan() {
+    when(planner.buildPlans(any())).thenReturn(List.of());
+
+    MigrationReport report = engine.migrate("job-1", null, state);
+
+    assertThat(report.validated()).isFalse();
+    assertThat(report.tables()).isEmpty();
+    verify(validator, never()).validate(anyList());
+  }
+
+  @Test
+  void completesTheTableInAuditBeforeTheFinalProgressWrite() {
+    engine.migrate("job-1", null, state);
+
+    InOrder order = inOrder(auditRepository, state);
+    order.verify(auditRepository).updateProgress(
+      anyString(), anyString(), anyInt(), anyInt(), anyLong());
+    order.verify(state).tableCompleted();
+    order.verify(auditRepository).updateProgress(
+      anyString(), anyString(), anyInt(), anyInt(), anyLong());
+  }
+
+  @Test
   void doesNotTouchTheTargetWhenCancelledBeforeStart() {
     properties.setTruncateBeforeLoad(true);
     properties.setPreLoadSql("classpath:pre.sql");

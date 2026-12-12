@@ -253,7 +253,15 @@ public class TableStatisticsReader {
   }
 
   private boolean isBoolean(ColumnMetadata column) {
-    return column.jdbcType() == Types.BOOLEAN || column.jdbcType() == Types.BIT;
+    String typeName = column.typeName() == null
+      ? ""
+      : column.typeName().trim().toLowerCase(Locale.ROOT);
+
+    if (typeName.equals("bool") || typeName.equals("boolean")) {
+      return true;
+    }
+
+    return column.jdbcType() == Types.BOOLEAN;
   }
 
   private boolean isDate(ColumnMetadata column) {

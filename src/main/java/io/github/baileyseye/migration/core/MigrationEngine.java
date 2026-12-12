@@ -101,7 +101,7 @@ public class MigrationEngine {
 
       if (plans.isEmpty()) {
         return new MigrationReport(jobId, mode, "SUCCEEDED", startedAt, Instant.now(), 0,
-          properties.isValidateAfterLoad(), List.of(), null);
+          false, List.of(), null);
       }
 
       state.phase("PREPARE_TARGET");
@@ -134,6 +134,9 @@ public class MigrationEngine {
         }
 
         state.tableCompleted();
+        auditRepository.updateProgress(jobId, plan.targetTable(),
+          state.getTablesTotal() == null ? 0 : state.getTablesTotal(),
+          state.getTablesCompleted(), totalRows.get());
       }
 
       sourceGuard.verify(snapshot);
@@ -298,12 +301,11 @@ public class MigrationEngine {
         long tableTotal = tableRows.addAndGet(chunk.rows().size());
         long overall = totalRows.get() + tableTotal;
         state.progress(plan.targetTable(), overall);
-        updateAuditProgress(jobId, plan, state, overall, lastAudit, false);
+        updateAuditProgress(jobId, plan, state, overall, lastAudit);
       });
 
     long loaded = tableRows.get();
     totalRows.addAndGet(loaded);
-    updateAuditProgress(jobId, plan, state, totalRows.get(), lastAudit, true);
     long duration = System.currentTimeMillis() - started;
     log.info("Table {} loaded: {} rows in {} ms", plan.targetTable(), loaded, duration);
 
@@ -315,18 +317,12 @@ public class MigrationEngine {
     TablePlan plan,
     MigrationJobState state,
     long overall,
-    AtomicLong lastAudit,
-    boolean force) {
+    AtomicLong lastAudit) {
     long now = System.nanoTime();
     long previous = lastAudit.get();
 
-    if (!force && (now - previous < PROGRESS_INTERVAL_NANOS
-      || !lastAudit.compareAndSet(previous, now))) {
+    if (now - previous < PROGRESS_INTERVAL_NANOS || !lastAudit.compareAndSet(previous, now)) {
       return;
-    }
-
-    if (force) {
-      lastAudit.set(now);
     }
 
     auditRepository.updateProgress(jobId, plan.targetTable(),

@@ -113,6 +113,23 @@ class RangeTableLoaderTest {
   }
 
   @Test
+  void capsRangeWorkersByTheSourceRowCount() {
+    properties.setRangeParallelism(8);
+    when(reader.minKey("src", "ID")).thenReturn(OptionalLong.of(1L));
+    when(reader.maxKey("src", "ID")).thenReturn(OptionalLong.of(100L));
+    when(reader.countRows("src", "ID", 1L, 100L)).thenReturn(OptionalLong.of(2L));
+    when(reader.readPage(anyString(), anyList(), anyString(), nullable(Long.class), anyLong(), anyInt()))
+      .thenReturn(List.of());
+
+    long loaded = loader.load("job", plan, 0, reader, writer, retryExecutor(),
+      transactionTemplate, state, auditRepository, null);
+
+    assertThat(loaded).isZero();
+    verify(reader, times(2)).readPage(anyString(), anyList(), anyString(),
+      nullable(Long.class), anyLong(), anyInt());
+  }
+
+  @Test
   void loadsTheMinimumLongKeyWithoutSkippingIt() {
     properties.setRangeParallelism(1);
     properties.setChunkSize(1);

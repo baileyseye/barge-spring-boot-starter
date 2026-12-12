@@ -25,6 +25,17 @@ public final class JdbcTableMetadataReader {
 
     try (ResultSet resultSet = metaData.getColumns(null, schema, table, "%")) {
       while (resultSet.next()) {
+        String tableSchema = resultSet.getString("TABLE_SCHEM");
+        String tableName = resultSet.getString("TABLE_NAME");
+
+        if (schema != null && !schema.equalsIgnoreCase(tableSchema)) {
+          continue;
+        }
+
+        if (tableName == null || !tableName.equalsIgnoreCase(table)) {
+          continue;
+        }
+
         columns.add(new ColumnMetadata(
           resultSet.getString("COLUMN_NAME"),
           resultSet.getString("TYPE_NAME"),
@@ -66,11 +77,26 @@ public final class JdbcTableMetadataReader {
     Connection connection,
     String schema,
     String tablePattern) throws SQLException {
+    return readTableNames(connection, schema, tablePattern, "TABLE");
+  }
+
+  public static List<String> readTableNames(
+    Connection connection,
+    String schema,
+    String tablePattern,
+    String... tableTypes) throws SQLException {
     List<String> tables = new ArrayList<>();
     DatabaseMetaData metaData = connection.getMetaData();
+    String[] types = tableTypes == null || tableTypes.length == 0 ? null : tableTypes;
 
-    try (ResultSet resultSet = metaData.getTables(null, schema, tablePattern, new String[]{"TABLE"})) {
+    try (ResultSet resultSet = metaData.getTables(null, schema, tablePattern, types)) {
       while (resultSet.next()) {
+        String tableSchema = resultSet.getString("TABLE_SCHEM");
+
+        if (schema != null && !schema.equalsIgnoreCase(tableSchema)) {
+          continue;
+        }
+
         tables.add(resultSet.getString("TABLE_NAME"));
       }
     }

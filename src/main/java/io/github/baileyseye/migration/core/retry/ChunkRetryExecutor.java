@@ -8,12 +8,13 @@ import java.net.SocketTimeoutException;
 import java.sql.SQLException;
 import java.sql.SQLRecoverableException;
 import java.sql.SQLTransientException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.TransientDataAccessException;
 
-/** Retries one chunk with exponential backoff. */
+/** Retries one chunk with exponential backoff and up to 25% jitter. */
 public class ChunkRetryExecutor {
 
   private static final Logger log = LoggerFactory.getLogger(ChunkRetryExecutor.class);
@@ -71,7 +72,7 @@ public class ChunkRetryExecutor {
           exception.getMessage());
 
         try {
-          Thread.sleep(backoff);
+          Thread.sleep(backoff + jitter(backoff));
         } catch (InterruptedException interrupted) {
           Thread.currentThread().interrupt();
           throw new MigrationException("Interrupted while retrying " + description, interrupted);
@@ -84,6 +85,10 @@ public class ChunkRetryExecutor {
     throw lastFailure == null
       ? new MigrationException(description + " failed")
       : lastFailure;
+  }
+
+  private long jitter(long backoff) {
+    return backoff <= 0 ? 0 : ThreadLocalRandom.current().nextLong(backoff / 4 + 1);
   }
 
   /**

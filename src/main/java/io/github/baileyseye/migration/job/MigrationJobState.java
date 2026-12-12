@@ -92,7 +92,7 @@ public class MigrationJobState {
 
   public synchronized void progress(String table, long rowsLoaded) {
     this.currentTable = table;
-    this.rowsLoaded = rowsLoaded;
+    this.rowsLoaded = Math.max(this.rowsLoaded, rowsLoaded);
   }
 
   public synchronized void tableCompleted() {

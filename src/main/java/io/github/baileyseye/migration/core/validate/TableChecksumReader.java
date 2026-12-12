@@ -31,6 +31,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLXML;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -512,7 +513,8 @@ public class TableChecksumReader {
     return switch (target.jdbcType()) {
       case java.sql.Types.NUMERIC, java.sql.Types.DECIMAL, java.sql.Types.TINYINT,
         java.sql.Types.SMALLINT, java.sql.Types.INTEGER, java.sql.Types.BIGINT -> FieldKind.NUMERIC;
-      case java.sql.Types.BOOLEAN, java.sql.Types.BIT -> FieldKind.BOOLEAN;
+      case java.sql.Types.BOOLEAN -> FieldKind.BOOLEAN;
+      case java.sql.Types.BIT -> isBoolean(target) ? FieldKind.BOOLEAN : FieldKind.OTHER;
       case java.sql.Types.DATE -> FieldKind.DATE;
       case java.sql.Types.TIMESTAMP -> FieldKind.TIMESTAMP;
       case java.sql.Types.TIMESTAMP_WITH_TIMEZONE -> FieldKind.TIMESTAMP_TZ;
@@ -524,6 +526,18 @@ public class TableChecksumReader {
         java.sql.Types.BLOB -> FieldKind.BINARY;
       default -> FieldKind.OTHER;
     };
+  }
+
+  private boolean isBoolean(ColumnMetadata column) {
+    String typeName = column.typeName() == null
+      ? ""
+      : column.typeName().trim().toLowerCase(Locale.ROOT);
+
+    if (typeName.equals("bool") || typeName.equals("boolean")) {
+      return true;
+    }
+
+    return column.jdbcType() == Types.BOOLEAN;
   }
 
   private boolean isTimestampWithTimeZone(ColumnMetadata column) {

@@ -21,12 +21,14 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -59,6 +61,7 @@ public class PostgresTargetWriter implements TargetWriter {
   private final BargeMigrationProperties properties;
   private final CopyValueFormatter formatter;
   private final Map<String, String> resolvedTables = new ConcurrentHashMap<>();
+  private volatile boolean sharedTargetPoolWarningLogged;
 
   public PostgresTargetWriter(
     DataSource dataSource,
@@ -415,6 +418,8 @@ public class PostgresTargetWriter implements TargetWriter {
   public AdvisoryLock tryLock(long key) {
     Connection connection = null;
 
+    warnAboutSharedTargetPool();
+
     try {
       connection = dataSource.getConnection();
       connection.setAutoCommit(true);
@@ -430,6 +435,20 @@ public class PostgresTargetWriter implements TargetWriter {
       closeQuietly(connection);
       throw new TargetAccessException("Unable to acquire a PostgreSQL advisory lock", exception);
     }
+  }
+
+  private void warnAboutSharedTargetPool() {
+    String targetUrl = properties.getTarget().getUrl();
+
+    if (sharedTargetPoolWarningLogged || (targetUrl != null && !targetUrl.isBlank())) {
+      return;
+    }
+
+    sharedTargetPoolWarningLogged = true;
+    log.warn("The advisory lock holds one target connection for the whole migration. "
+      + "The shared target DataSource pool must provide at least range-parallelism + 1 "
+      + "connections, plus a spare for audit and validation; set barge.migration.target.url "
+      + "to let the starter validate and size its own pool.");
   }
 
   private boolean tryAcquire(Connection connection, long key) throws SQLException {
@@ -702,13 +721,45 @@ public class PostgresTargetWriter implements TargetWriter {
 
   private List<String> loadTableNames(Connection connection) throws SQLException {
     List<String> tables = JdbcTableMetadataReader.readTableNames(
-      connection, currentSchema(connection), "%");
+      connection, currentSchema(connection), "%", "TABLE", "PARTITIONED TABLE");
+    Set<String> partitions = loadPartitionNames(connection);
+
+    if (!partitions.isEmpty()) {
+      tables.removeIf(table -> partitions.contains(table.toLowerCase(Locale.ROOT)));
+    }
 
     for (String table : tables) {
       resolvedTables.putIfAbsent(table.toLowerCase(Locale.ROOT), table);
     }
 
     return tables;
+  }
+
+  /**
+   * Lists child partitions of the current target schema. They are excluded from {@link #listTables()}
+   * so a migration writes through the partitioned parent instead of addressing a partition directly.
+   */
+  private Set<String> loadPartitionNames(Connection connection) throws SQLException {
+    String schema = currentSchema(connection);
+    String sql = "SELECT c.relname FROM pg_catalog.pg_class c"
+      + " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+      + " WHERE c.relkind IN ('r', 'p') AND c.relispartition"
+      + (schema == null ? " AND n.nspname = current_schema()" : " AND n.nspname = ?");
+    Set<String> partitions = new HashSet<>();
+
+    try (PreparedStatement statement = connection.prepareStatement(sql)) {
+      if (schema != null) {
+        statement.setString(1, schema);
+      }
+
+      try (ResultSet resultSet = statement.executeQuery()) {
+        while (resultSet.next()) {
+          partitions.add(resultSet.getString(1).toLowerCase(Locale.ROOT));
+        }
+      }
+    }
+
+    return partitions;
   }
 
   private String currentSchema(Connection connection) throws SQLException {

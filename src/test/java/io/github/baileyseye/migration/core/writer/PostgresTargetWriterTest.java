@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -16,6 +18,7 @@ import io.github.baileyseye.migration.core.exception.MigrationConflictException;
 import io.github.baileyseye.migration.core.model.ColumnPlan;
 import io.github.baileyseye.migration.core.model.TablePlan;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -80,6 +83,29 @@ class PostgresTargetWriterTest {
     long written = writer.write(plan, List.of(Map.of("ID", 1L), Map.of("ID", 2L)));
 
     assertThat(written).isEqualTo(2);
+  }
+
+  @Test
+  void listsPartitionedParentsAndExcludesChildPartitions() throws Exception {
+    Connection connection = mock(Connection.class);
+    DatabaseMetaData metaData = mock(DatabaseMetaData.class);
+    ResultSet tables = mock(ResultSet.class);
+    PreparedStatement partitionStatement = mock(PreparedStatement.class);
+    ResultSet partitions = mock(ResultSet.class);
+    when(dataSource.getConnection()).thenReturn(connection);
+    when(connection.getSchema()).thenReturn("public");
+    when(connection.getMetaData()).thenReturn(metaData);
+    when(metaData.getTables(isNull(), eq("public"), eq("%"), any(String[].class)))
+      .thenReturn(tables);
+    when(tables.next()).thenReturn(true, true, true, false);
+    when(tables.getString("TABLE_SCHEM")).thenReturn("public", "public", "public");
+    when(tables.getString("TABLE_NAME")).thenReturn("plain", "pt", "pt_2025");
+    when(connection.prepareStatement(anyString())).thenReturn(partitionStatement);
+    when(partitionStatement.executeQuery()).thenReturn(partitions);
+    when(partitions.next()).thenReturn(true, false);
+    when(partitions.getString(1)).thenReturn("pt_2025");
+
+    assertThat(writer.listTables()).containsExactly("plain", "pt");
   }
 
   @Test

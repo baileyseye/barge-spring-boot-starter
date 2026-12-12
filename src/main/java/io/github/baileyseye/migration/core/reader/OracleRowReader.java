@@ -130,6 +130,25 @@ public class OracleRowReader implements RangeRowReader {
   }
 
   @Override
+  public OptionalLong countRows(
+    String table,
+    String keyColumn,
+    long fromInclusive,
+    long toInclusive) {
+    String sql = "SELECT COUNT(*) FROM " + qualifiedTable(table)
+      + " WHERE " + quote(keyColumn) + " BETWEEN ? AND ?";
+
+    try {
+      Long count = jdbcTemplate.queryForObject(sql, Long.class, fromInclusive, toInclusive);
+
+      return OptionalLong.of(count == null ? 0 : count);
+    } catch (RuntimeException exception) {
+      throw new SourceAccessException(
+        "Unable to count Oracle rows of table '" + table + "' inside a key range", exception);
+    }
+  }
+
+  @Override
   public List<Map<String, Object>> readPage(
     String table,
     List<String> columns,
@@ -154,26 +173,11 @@ public class OracleRowReader implements RangeRowReader {
     Object[] arguments = afterKey == null
       ? new Object[]{maxKeyInclusive, safeLimit}
       : new Object[]{afterKey, maxKeyInclusive, safeLimit};
-    long maxPageBytes = properties.getMaxLobPageBytes();
-    long[] pageBytes = {0};
+    PageBudget budget = new PageBudget(properties.getMaxLobPageBytes(), table);
 
     try {
       List<Map<String, Object>> rows = jdbcTemplate.query(
-        sql, (resultSet, ignored) -> {
-          Map<String, Object> row = readRow(resultSet, columns, true);
-
-          if (maxPageBytes > 0) {
-            pageBytes[0] += estimateRowBytes(row);
-
-            if (pageBytes[0] > maxPageBytes) {
-              throw new MigrationConfigurationException("Parallel range page of table '" + table
-                + "' exceeds max-lob-page-bytes=" + maxPageBytes
-                + "; reduce chunk-size or range-parallelism, or load this table as a single stream");
-            }
-          }
-
-          return row;
-        }, arguments);
+        sql, (resultSet, ignored) -> readRow(resultSet, columns, budget), arguments);
 
       return rows == null ? new ArrayList<>() : rows;
     } catch (RuntimeException exception) {
@@ -186,67 +190,83 @@ public class OracleRowReader implements RangeRowReader {
     }
   }
 
-  private long estimateRowBytes(Map<String, Object> row) {
-    long bytes = 0;
-
-    for (Object value : row.values()) {
-      if (value instanceof byte[] binary) {
-        bytes += binary.length;
-      } else if (value instanceof CharSequence text) {
-        bytes += (long) text.length() * 2;
-      } else if (value != null) {
-        bytes += 64;
-      }
-    }
-
-    return bytes;
-  }
-
   private Map<String, Object> readRow(ResultSet resultSet, List<String> columns) throws SQLException {
-    return readRow(resultSet, columns, false);
-  }
-
-  private Map<String, Object> readRow(
-    ResultSet resultSet,
-    List<String> columns,
-    boolean materializeLobs) throws SQLException {
     Map<String, Object> row = new LinkedHashMap<>(columns.size() * 2);
     Connection connection = resultSet.getStatement().getConnection();
 
     for (String column : columns) {
-      Object value = normalizeOracleValue(resultSet.getObject(column), connection);
-      row.put(column, materializeLobs ? materializeLob(value) : value);
+      row.put(column, normalizeOracleValue(resultSet.getObject(column), connection));
     }
 
     return row;
   }
 
-  private Object materializeLob(Object value) throws SQLException {
-    if (value instanceof java.sql.Clob clob) {
-      long length = clob.length();
+  private Map<String, Object> readRow(
+    ResultSet resultSet,
+    List<String> columns,
+    PageBudget budget) throws SQLException {
+    Map<String, Object> row = new LinkedHashMap<>(columns.size() * 2);
+    Connection connection = resultSet.getStatement().getConnection();
 
-      if (length > Integer.MAX_VALUE) {
-        throw new MigrationException("CLOB larger than 2 GB is not supported");
+    for (String column : columns) {
+      Object value = normalizeOracleValue(resultSet.getObject(column), connection);
+
+      if (value instanceof java.sql.Clob clob) {
+        long length = clob.length();
+        budget.reserve(textBytes(length));
+        value = readClob(clob, length);
+      } else if (value instanceof java.sql.Blob blob) {
+        long length = blob.length();
+        budget.reserve(length);
+        value = readBlob(blob, length);
+      } else if (value instanceof java.sql.SQLXML sqlxml) {
+        String text = sqlxml.getString();
+        budget.reserve(textBytes(text.length()));
+        value = text;
+      } else {
+        budget.reserve(estimateValueBytes(value));
       }
 
-      return clob.getSubString(1, (int) length);
+      row.put(column, value);
     }
 
-    if (value instanceof java.sql.Blob blob) {
-      long length = blob.length();
+    return row;
+  }
 
-      if (length > Integer.MAX_VALUE) {
-        throw new MigrationException("BLOB larger than 2 GB is not supported");
-      }
-
-      return blob.getBytes(1, (int) length);
+  private String readClob(java.sql.Clob clob, long length) throws SQLException {
+    if (length > Integer.MAX_VALUE) {
+      throw new MigrationException("CLOB larger than 2 GB is not supported");
     }
 
-    if (value instanceof java.sql.SQLXML sqlxml) {
-      return sqlxml.getString();
+    return clob.getSubString(1, (int) length);
+  }
+
+  private byte[] readBlob(java.sql.Blob blob, long length) throws SQLException {
+    if (length > Integer.MAX_VALUE) {
+      throw new MigrationException("BLOB larger than 2 GB is not supported");
     }
 
-    return value;
+    return blob.getBytes(1, (int) length);
+  }
+
+  private long estimateValueBytes(Object value) {
+    if (value == null) {
+      return 0;
+    }
+
+    if (value instanceof byte[] binary) {
+      return binary.length;
+    }
+
+    if (value instanceof CharSequence text) {
+      return textBytes(text.length());
+    }
+
+    return 64;
+  }
+
+  private long textBytes(long characters) {
+    return characters > Long.MAX_VALUE / 2 ? Long.MAX_VALUE : characters * 2;
   }
 
   /**
@@ -352,5 +372,32 @@ public class OracleRowReader implements RangeRowReader {
 
   private String quote(String identifier) {
     return "\"" + identifier.replace("\"", "\"\"") + "\"";
+  }
+
+  /** Bounds the memory materialized for one parallel range page before large LOBs are read. */
+  static final class PageBudget {
+
+    private final long limit;
+    private final String table;
+    private long used;
+
+    PageBudget(long limit, String table) {
+      this.limit = limit;
+      this.table = table;
+    }
+
+    void reserve(long bytes) {
+      if (limit <= 0 || bytes <= 0) {
+        return;
+      }
+
+      if (bytes > limit - used) {
+        throw new MigrationConfigurationException("Parallel range page of table '" + table
+          + "' exceeds max-lob-page-bytes=" + limit
+          + "; reduce chunk-size or range-parallelism, or load this table as a single stream");
+      }
+
+      used += bytes;
+    }
   }
 }

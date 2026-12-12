@@ -92,6 +92,23 @@ class AuditSchemaMigrationIT {
   }
 
   @Test
+  void keepsProgressMonotonic() {
+    JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource());
+    MigrationAuditRepository repository = new MigrationAuditRepository(jdbcTemplate, properties());
+    repository.ensureTable();
+    repository.create("job-1", "initial-load", null);
+    repository.updateProgress("job-1", "users", 2, 0, 100);
+    repository.updateProgress("job-1", "users", 2, 0, 50);
+    repository.updateProgress("job-1", "users", 2, 1, 120);
+    repository.updateProgress("job-1", "users", 2, 0, 110);
+
+    MigrationAuditRepository.AuditRecord record = repository.find("job-1").orElseThrow();
+
+    assertThat(record.rowsLoaded()).isEqualTo(120);
+    assertThat(record.tablesCompleted()).isEqualTo(1);
+  }
+
+  @Test
   void marksOnlyStaleRunningJobsAsFailed() {
     JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource());
     MigrationAuditRepository repository = new MigrationAuditRepository(jdbcTemplate, properties());
