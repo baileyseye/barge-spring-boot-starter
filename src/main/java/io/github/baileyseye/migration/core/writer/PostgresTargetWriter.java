@@ -446,9 +446,9 @@ public class PostgresTargetWriter implements TargetWriter {
 
     sharedTargetPoolWarningLogged = true;
     log.warn("The advisory lock holds one target connection for the whole migration. "
-      + "The shared target DataSource pool must provide at least range-parallelism + 1 "
-      + "connections, plus a spare for audit and validation; set barge.migration.target.url "
-      + "to let the starter validate and size its own pool.");
+      + "A shared pool with a single connection cannot complete a migration; provide at least "
+      + "range-parallelism + 1 connections plus a spare for audit and validation, or set "
+      + "barge.migration.target.url to let the starter validate and size its own pool.");
   }
 
   private boolean tryAcquire(Connection connection, long key) throws SQLException {

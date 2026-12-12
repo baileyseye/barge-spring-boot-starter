@@ -130,25 +130,6 @@ public class OracleRowReader implements RangeRowReader {
   }
 
   @Override
-  public OptionalLong countRows(
-    String table,
-    String keyColumn,
-    long fromInclusive,
-    long toInclusive) {
-    String sql = "SELECT COUNT(*) FROM " + qualifiedTable(table)
-      + " WHERE " + quote(keyColumn) + " BETWEEN ? AND ?";
-
-    try {
-      Long count = jdbcTemplate.queryForObject(sql, Long.class, fromInclusive, toInclusive);
-
-      return OptionalLong.of(count == null ? 0 : count);
-    } catch (RuntimeException exception) {
-      throw new SourceAccessException(
-        "Unable to count Oracle rows of table '" + table + "' inside a key range", exception);
-    }
-  }
-
-  @Override
   public List<Map<String, Object>> readPage(
     String table,
     List<String> columns,
@@ -220,6 +201,7 @@ public class OracleRowReader implements RangeRowReader {
         budget.reserve(length);
         value = readBlob(blob, length);
       } else if (value instanceof java.sql.SQLXML sqlxml) {
+        // SQLXML has no portable length before getString(); XMLTYPE is rejected by the planner.
         String text = sqlxml.getString();
         budget.reserve(textBytes(text.length()));
         value = text;

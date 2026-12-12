@@ -483,9 +483,9 @@ as a single stream. The feature needs a reader that implements `RangeRowReader` 
 supports range resume; the built-in Oracle reader and PostgreSQL writer do. Custom beans without that
 support are detected and loaded with one stream, with a warning.
 
-Ranges are split by key span. When the built-in reader supports `RangeRowReader.countRows`, the
-loader caps the worker count by the source row count so a small table does not spawn mostly empty
-ranges. A heavily skewed key distribution can still make parallelism uneven; use a custom reader or
+Ranges are split by key span. The loader does not run a pre-flight `COUNT(*)` just to size the worker
+pool: empty ranges cost one indexed page query, while a count is pure overhead on large tables. A
+heavily skewed key distribution can still make parallelism uneven; use a custom reader or
 `range-parallelism: 1` for such tables.
 
 With a dedicated `target.url`, `range-parallelism` must fit into `source.max-pool-size` (one source

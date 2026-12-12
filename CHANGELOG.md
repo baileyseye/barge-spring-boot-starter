@@ -31,13 +31,10 @@ Prepared in the repository; not published to Maven Central yet.
 - Runtime hints use the `ClassLoader` passed to the registrar.
 - An empty plan reports `validated=false` instead of claiming that validation ran.
 - Chunk retries add up to 25% jitter, so parallel range workers do not retry in lockstep.
-- Range loading caps the number of ranges by the source row count when the reader supports it.
 - Reusing a shared target `DataSource` logs the extra advisory-lock connection requirement.
 
 ### Added
 
-- `RangeRowReader.countRows` default method; `OracleRowReader` implements it with a bounded
-  `COUNT(*)` query. Custom readers remain source-compatible.
 - A planning warning when checksum validation is enabled for a target `json`/`jsonb` column, because
   `jsonb` canonicalizes whitespace and key order and can produce false checksum mismatches.
 
@@ -47,6 +44,10 @@ Prepared in the repository; not published to Maven Central yet.
   and validators no longer accept them.
 - PostgreSQL child partitions are no longer valid standalone migration targets. Map the source table
   to the partitioned parent.
+- Range splitting remains key-span based. The starter does not run a pre-flight `COUNT(*)` just to
+  size the worker pool: empty ranges cost one indexed page query, and a pre-flight count is pure
+  overhead on large tables. Heavily skewed keys can still load unevenly; use a custom reader or
+  `range-parallelism: 1` for such tables.
 - The README documents partitioned targets, self-referencing foreign keys, JSON/JSONB checksum
   limits, shared-pool sizing and the remaining validation/COPY tradeoffs.
 
