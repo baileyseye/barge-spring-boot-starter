@@ -89,12 +89,12 @@ The built-in reader supports the Oracle types listed above. Values are compared 
 The following Oracle types are rejected during planning rather than failing in the middle of a
 load:
 
-- `XMLTYPE` — the Oracle JDBC driver needs Oracle XDB (`oracle.xdb.XMLType`), which this starter
+- `XMLTYPE`: the Oracle JDBC driver needs Oracle XDB (`oracle.xdb.XMLType`), which this starter
   does not bundle. Exclude the column or provide a custom `TablePlanner`/`RowReader`; adding XDB
   alone is not enough for the built-in planner.
-- `TIMESTAMP WITH LOCAL TIME ZONE` — the built-in mapping cannot preserve both the session-local
+- `TIMESTAMP WITH LOCAL TIME ZONE`: the built-in mapping cannot preserve both the session-local
   value and a stable instant. Use `TIMESTAMP WITH TIME ZONE` or a custom reader.
-- Oracle `ARRAY` and object (`STRUCT`) columns — map them to PostgreSQL scalars with a custom
+- Oracle `ARRAY` and object (`STRUCT`) columns: map them to PostgreSQL scalars with a custom
   reader/writer if needed.
 
 PostgreSQL target notes:
@@ -298,11 +298,11 @@ All properties are under `barge.migration`.
 | `fetch-size` | `1000` | Oracle JDBC fetch size |
 | `include-tables` | empty | Allow-list of source tables; empty means all |
 | `exclude-tables` | empty | Tables to skip; supports a trailing `*` prefix pattern |
-| `table-mapping.<SOURCE>` | — | Load a source table into a differently named target table |
-| `column-mapping.<SOURCE>.<SOURCE_COL>` | — | Map a source column to a target column |
-| `pre-load-sql` | — | Target SQL script executed before the load |
-| `post-load-sql` | — | Target SQL script executed after the load and source guard |
-| `failure-sql` | — | Best-effort compensation script when the job fails after pre-load SQL |
+| `table-mapping.<SOURCE>` | none | Load a source table into a differently named target table |
+| `column-mapping.<SOURCE>.<SOURCE_COL>` | none | Map a source column to a target column |
+| `pre-load-sql` | none | Target SQL script executed before the load |
+| `post-load-sql` | none | Target SQL script executed after the load and source guard |
+| `failure-sql` | none | Best-effort compensation script when the job fails after pre-load SQL |
 | `truncate-before-load` | `false` | Truncate target tables before an initial load |
 | `resume-enabled` | `false` | Continue from `MAX(primary key)` |
 | `range-parallelism` | `1` | Parallel key ranges per table; `1` keeps a single stream |
@@ -313,9 +313,9 @@ All properties are under `barge.migration`.
 | `fail-on-validation-mismatch` | `true` | Fail the job when validation differs |
 | `analyze-after-load` | `true` | Run `ANALYZE` on every loaded table |
 | `vacuum-after-load` | `false` | Run `VACUUM (ANALYZE)` after the validation phase |
-| `source.url` | — | **Required.** Oracle JDBC URL |
-| `source.username` | — | **Required.** Oracle user |
-| `source.password` | — | **Required.** Oracle password |
+| `source.url` | none | **Required.** Oracle JDBC URL |
+| `source.username` | none | **Required.** Oracle user |
+| `source.password` | none | **Required.** Oracle password |
 | `source.driver-class-name` | auto | Oracle driver class |
 | `source.schema` | username | Oracle schema |
 | `source.max-pool-size` | `5` | Source pool size (Hikari, when available) |
@@ -326,9 +326,9 @@ All properties are under `barge.migration`.
 | `source-guard.capture-scn` | `true` | Capture and log the Oracle SCN |
 | `source-guard.require-scn` | `false` | Fail when the SCN cannot be read; `false` logs a warning and continues |
 | `source-guard.fail-on-scn-change` | `false` | Fail when the SCN changed during the load |
-| `target.datasource-bean-name` | — | Reuse a specific `DataSource` bean |
-| `target.url` | — | Create a dedicated target DataSource |
-| `target.username` / `password` | — | Used with `target.url` |
+| `target.datasource-bean-name` | none | Reuse a specific `DataSource` bean |
+| `target.url` | none | Create a dedicated target DataSource |
+| `target.username` / `password` | none | Used with `target.url` |
 | `target.driver-class-name` | auto | PostgreSQL driver class |
 | `target.schema` | current schema | PostgreSQL schema |
 | `target.max-pool-size` | `5` | Target pool size |
@@ -338,7 +338,7 @@ All properties are under `barge.migration`.
 | `retry.initial-backoff` | `500ms` | Initial retry pause |
 | `retry.max-backoff` | `5s` | Maximum retry pause |
 | `run-on-startup.enabled` | `false` | Start a job on `ApplicationReadyEvent` |
-| `run-on-startup.table` | — | Restrict startup job to one table |
+| `run-on-startup.table` | none | Restrict startup job to one table |
 | `run-on-startup.exit-after-completion` | `false` | Run synchronously, close the context and `System.exit(0/1)` |
 | `bootstrap.enabled` | `true` | Create the audit table on startup |
 | `audit.table-name` | `migration_job` | Audit table name in the target schema; the version table is `<name>_schema` |
@@ -883,9 +883,9 @@ matching `CHANGELOG.md` section (generated notes as a fallback). A manual `workf
 builds and uploads the bundle but does not create a release page because it has no tag. Required
 repository secrets:
 
-- `SIGNING_KEY` — ASCII-armored GPG private key;
-- `SIGNING_PASSWORD` — GPG passphrase;
-- `CENTRAL_TOKEN` — Central Portal user token.
+- `SIGNING_KEY`: ASCII-armored GPG private key;
+- `SIGNING_PASSWORD`: GPG passphrase;
+- `CENTRAL_TOKEN`: Central Portal user token.
 
 The POM already contains license, SCM and developer metadata. The release version is taken from the
 `v*` tag (or the `version` input for manual runs) through `-PreleaseVersion`.
