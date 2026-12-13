@@ -85,6 +85,9 @@ The built-in reader supports the Oracle types listed above. Values are compared 
 - An Oracle `DATE` mapped to a PostgreSQL `date` is loaded and compared at date precision. Oracle
   `DATE` also carries a time component, so map it to `timestamp` (for example with a column
   definition) when the time must be preserved; the checksum then compares the full timestamp.
+- An unconstrained Oracle `NUMBER` primary key is accepted for keyset/range/resume when its actual
+  `MIN`/`MAX` are integral and fit 64 bits. Declared fractional keys fall back to a single stream
+  with a warning; values outside `Long` fail during planning with a clear message.
 
 The following Oracle types are rejected during planning rather than failing in the middle of a
 load:
@@ -94,8 +97,13 @@ load:
   alone is not enough for the built-in planner.
 - `TIMESTAMP WITH LOCAL TIME ZONE`: the built-in mapping cannot preserve both the session-local
   value and a stable instant. Use `TIMESTAMP WITH TIME ZONE` or a custom reader.
-- Oracle `ARRAY` and object (`STRUCT`) columns: map them to PostgreSQL scalars with a custom
+- Oracle `ARRAY`, object (`STRUCT`) and `REF` columns: map them to PostgreSQL scalars with a custom
   reader/writer if needed.
+- `BFILE`: an external LOB that the built-in reader cannot materialize. Exclude it or provide a
+  custom `RowReader`.
+- `LONG` and `LONG RAW`: Oracle's legacy types cannot be used in aggregate expressions, so the
+  built-in statistics validation cannot query them. Expose them as `CLOB`/`BLOB` through a view or
+  use a custom reader and validator.
 
 PostgreSQL target notes:
 

@@ -50,6 +50,10 @@ class CopyValueFormatterTest {
     assertThat(formatter.format(1, "boolean")).isEqualTo("\"true\"");
     assertThat(formatter.format(0, "bool")).isEqualTo("\"false\"");
     assertThat(formatter.format("Y", "boolean")).isEqualTo("\"true\"");
+    assertThat(formatter.format("T", "boolean")).isEqualTo("\"true\"");
+    assertThat(formatter.format("F", "boolean")).isEqualTo("\"false\"");
+    assertThat(formatter.format("YES", "boolean")).isEqualTo("\"true\"");
+    assertThat(formatter.format("NO", "boolean")).isEqualTo("\"false\"");
   }
 
   @Test

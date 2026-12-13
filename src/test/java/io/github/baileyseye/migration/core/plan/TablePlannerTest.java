@@ -384,6 +384,45 @@ class TablePlannerTest {
   }
 
   @Test
+  void rejectsBfileColumnsDuringPlanning() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      column("FILE_COL", "BFILE", Types.OTHER)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(column("file_col", Types.VARCHAR)));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("BFILE");
+  }
+
+  @Test
+  void rejectsOracleLongColumnsDuringPlanning() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      column("LONG_COL", "LONG", Types.LONGVARCHAR)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(column("long_col", Types.VARCHAR)));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("LONG");
+  }
+
+  @Test
+  void rejectsOracleRefColumnsDuringPlanning() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      column("REF_COL", "REF", Types.REF)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(column("ref_col", Types.VARCHAR)));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("REF");
+  }
+
+  @Test
   void acceptsPlainNumberPrimaryKeyWhenActualValuesAreIntegralLongs() {
     givenTables("LEGACY");
     givenTargetTables("app");

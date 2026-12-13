@@ -11,6 +11,7 @@ import io.github.baileyseye.migration.core.util.ReflectionMethods;
 import io.github.baileyseye.migration.core.util.TemporalValues;
 import io.github.baileyseye.migration.core.writer.CopyValueFormatter;
 import io.github.baileyseye.migration.core.writer.TargetWriter;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -60,6 +61,7 @@ public class TableChecksumReader {
 
   private static final BigInteger CHECKSUM_MODULUS = BigInteger.ONE.shiftLeft(256);
   private static final BigInteger CHECKSUM_MASK = CHECKSUM_MODULUS.subtract(BigInteger.ONE);
+  private static final char[] HEX = "0123456789abcdef".toCharArray();
 
   private final JdbcTemplate sourceJdbcTemplate;
   private final JdbcTemplate targetJdbcTemplate;
@@ -296,6 +298,10 @@ public class TableChecksumReader {
             }
           }
         }
+      } else if (value instanceof Blob blob) {
+        writeHex(sink, blob.getBinaryStream());
+      } else if (value instanceof byte[] bytes) {
+        writeHex(sink, new ByteArrayInputStream(bytes));
       } else if (value instanceof SQLXML sqlxml) {
         sink.write(sqlxml.getString().getBytes(StandardCharsets.UTF_8));
       } else {
@@ -304,6 +310,23 @@ public class TableChecksumReader {
     }
 
     return digest.digest();
+  }
+
+  private void writeHex(OutputStream sink, InputStream input) throws IOException {
+    try (InputStream stream = input) {
+      sink.write('\\');
+      sink.write('x');
+      byte[] buffer = new byte[8192];
+      int count;
+
+      while ((count = stream.read(buffer)) != -1) {
+        for (int index = 0; index < count; index++) {
+          int value = buffer[index] & 0xFF;
+          sink.write(HEX[value >>> 4]);
+          sink.write(HEX[value & 0x0F]);
+        }
+      }
+    }
   }
 
   private byte[] binaryDigest(Object value) throws SQLException, IOException {

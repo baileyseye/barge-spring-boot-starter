@@ -229,7 +229,7 @@ public class PostgresTargetWriter implements TargetWriter {
       (resultSet, rowNumber) -> new SequenceColumn(
         resultSet.getString("column_name"),
         "YES".equalsIgnoreCase(resultSet.getString("is_identity"))),
-      schemaFilter, table.toLowerCase(Locale.ROOT));
+      schemaFilter, table);
 
     Map<String, Long> values = new LinkedHashMap<>();
 
@@ -245,7 +245,7 @@ public class PostgresTargetWriter implements TargetWriter {
           "SELECT last_value FROM " + sequence, Long.class);
 
         if (lastValue != null) {
-          values.put(column.columnName().toLowerCase(Locale.ROOT), lastValue);
+          values.put(column.columnName(), lastValue);
         }
       } catch (DataAccessException exception) {
         throw new TargetAccessException("Unable to read the sequence last_value for table '"
@@ -258,8 +258,9 @@ public class PostgresTargetWriter implements TargetWriter {
 
   private String serialSequence(String table, String column) {
     String schemaFilter = schemaOrNull();
-    String tableName = schemaFilter == null ? table.toLowerCase(Locale.ROOT)
-      : schemaFilter + "." + table.toLowerCase(Locale.ROOT);
+    String tableName = schemaFilter == null
+      ? quote(table)
+      : quote(schemaFilter) + "." + quote(table);
 
     try {
       return jdbcTemplate.queryForObject(
@@ -314,7 +315,7 @@ public class PostgresTargetWriter implements TargetWriter {
       (resultSet, rowNumber) -> new SequenceColumn(
         resultSet.getString("column_name"),
         "YES".equalsIgnoreCase(resultSet.getString("is_identity"))),
-      schemaFilter, table.toLowerCase(Locale.ROOT));
+      schemaFilter, table);
 
     for (SequenceColumn column : columns) {
       OptionalLong max = maxKey(table, column.columnName());
@@ -726,7 +727,7 @@ public class PostgresTargetWriter implements TargetWriter {
     Set<String> partitions = loadPartitionNames(connection);
 
     if (!partitions.isEmpty()) {
-      tables.removeIf(table -> partitions.contains(table.toLowerCase(Locale.ROOT)));
+      tables.removeIf(partitions::contains);
     }
 
     for (String table : tables) {
@@ -755,7 +756,7 @@ public class PostgresTargetWriter implements TargetWriter {
 
       try (ResultSet resultSet = statement.executeQuery()) {
         while (resultSet.next()) {
-          partitions.add(resultSet.getString(1).toLowerCase(Locale.ROOT));
+          partitions.add(resultSet.getString(1));
         }
       }
     }

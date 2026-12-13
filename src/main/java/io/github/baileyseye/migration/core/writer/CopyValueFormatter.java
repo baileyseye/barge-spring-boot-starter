@@ -134,11 +134,13 @@ public class CopyValueFormatter {
 
     String text = value.toString().trim().toLowerCase(Locale.ROOT);
 
-    if ("0".equals(text) || "false".equals(text) || "n".equals(text)) {
+    if ("0".equals(text) || "false".equals(text) || "n".equals(text)
+      || "no".equals(text) || "f".equals(text)) {
       return "false";
     }
 
-    if ("1".equals(text) || "true".equals(text) || "y".equals(text)) {
+    if ("1".equals(text) || "true".equals(text) || "y".equals(text)
+      || "yes".equals(text) || "t".equals(text)) {
       return "true";
     }
 

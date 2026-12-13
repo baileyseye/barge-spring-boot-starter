@@ -26,6 +26,12 @@ Prepared in the repository; not published to Maven Central yet.
 - PostgreSQL generated target columns (`GENERATED ALWAYS AS ... STORED`) are excluded from target
   metadata. A same-named source column is skipped instead of failing `COPY` with
   `column ... is a generated column`; target validation also no longer compares generated values.
+- Oracle `BFILE`, `REF`, `LONG` and `LONG RAW` columns are rejected during planning instead of
+  failing later in `COPY` or aggregate validation.
+- Checksum validation hashes binary-to-text values without `String.valueOf(Blob)` and handles
+  `T`/`F`/`YES`/`NO` boolean spellings consistently with the COPY formatter.
+- Sequence discovery and restart use exact target table/column names and quoted relation names, so
+  mixed-case target schemas no longer silently skip sequence handling.
 - Self-referencing foreign keys are no longer treated as a table cycle. The self-edge is logged and
   ignored for table ordering; a forward reference may still need `pre-load-sql`.
 - Audit and in-memory job progress are monotonic: `updateProgress` uses `GREATEST`, the completed-table

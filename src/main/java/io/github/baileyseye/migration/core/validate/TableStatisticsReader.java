@@ -195,7 +195,7 @@ public class TableStatisticsReader {
     }
 
     if (isText(column)) {
-      return "UPPER(TRIM(" + quoted + ")) IN ('Y', 'TRUE', '1')";
+      return "UPPER(TRIM(" + quoted + ")) IN ('Y', 'YES', 'T', 'TRUE', '1')";
     }
 
     return "1 = 0";
@@ -234,7 +234,7 @@ public class TableStatisticsReader {
     }
 
     if (isText(target)) {
-      if (isLob(source) || isLob(target)) {
+      if (isCharacterLob(source) || isCharacterLob(target)) {
         return ComparisonKind.TEXT_LOB;
       }
 
@@ -302,10 +302,12 @@ public class TableStatisticsReader {
     return column.jdbcType() == Types.CHAR || column.jdbcType() == Types.NCHAR;
   }
 
+  private boolean isCharacterLob(ColumnMetadata column) {
+    return column.jdbcType() == Types.CLOB || column.jdbcType() == Types.NCLOB;
+  }
+
   private boolean isLob(ColumnMetadata column) {
-    return column.jdbcType() == Types.CLOB
-      || column.jdbcType() == Types.NCLOB
-      || column.jdbcType() == Types.BLOB;
+    return isCharacterLob(column) || column.jdbcType() == Types.BLOB;
   }
 
   private Map<String, ColumnMetadata> byLowerName(List<ColumnMetadata> columns) {

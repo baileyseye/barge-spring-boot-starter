@@ -437,16 +437,29 @@ public class TablePlanner {
         + "Exclude the column or provide a custom TablePlanner and RowReader for it.");
     }
 
+    if (typeName.contains("BFILE")) {
+      throw new MigrationException("Source column '" + sourceTable + "." + column.name()
+        + "' is BFILE, an external LOB that the built-in reader cannot materialize. "
+        + "Exclude the column or provide a custom RowReader for it.");
+    }
+
+    if (typeName.equals("LONG") || typeName.equals("LONG RAW")) {
+      throw new MigrationException("Source column '" + sourceTable + "." + column.name()
+        + "' is Oracle " + column.typeName() + ", which the built-in aggregate validation cannot "
+        + "query. Exclude the column or expose it as CLOB/BLOB through a view or a custom reader.");
+    }
+
     if (typeName.contains("LOCAL TIME ZONE")) {
       throw new MigrationException("Source column '" + sourceTable + "." + column.name()
         + "' is TIMESTAMP WITH LOCAL TIME ZONE, which is not supported by the built-in "
         + "timestamp mapping; use a column mapping to a compatible target or a custom RowReader.");
     }
 
-    if (column.jdbcType() == Types.ARRAY || column.jdbcType() == Types.STRUCT) {
+    if (column.jdbcType() == Types.ARRAY || column.jdbcType() == Types.STRUCT
+      || column.jdbcType() == Types.REF) {
       throw new MigrationException("Source column '" + sourceTable + "." + column.name()
-        + "' is an Oracle ARRAY or object type, which is not supported by the built-in reader; "
-        + "exclude the column or use a custom RowReader.");
+        + "' is an Oracle ARRAY, object or REF type, which is not supported by the built-in "
+        + "reader; exclude the column or use a custom RowReader.");
     }
   }
 
