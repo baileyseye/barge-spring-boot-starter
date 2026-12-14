@@ -230,13 +230,6 @@ public class MigrationLauncher {
 }
 ```
 
-## Demo
-
-[`samples/demo-app`](samples/demo-app) is a runnable end-to-end demo: Docker starts Oracle Database Free 23 with
-100 users and 1000 orders plus PostgreSQL with the target schema, then the app runs a one-shot
-migration with no migration code of its own. See the [demo README](samples/demo-app/README.md) for
-the two Docker commands, the expected output and verification queries.
-
 ## Three ways to start a migration
 
 ### 1. Programmatic
@@ -670,8 +663,8 @@ barge:
       exit-after-completion: true
 ```
 
-The runner app is a normal Spring Boot application; [`samples/demo-app`](samples/demo-app) is a
-working example. The starter is a library and does not ship a main class or the database drivers.
+The runner app is a normal Spring Boot application. The starter is a library and does not ship a
+main class or the database drivers.
 
 Kubernetes Job:
 
@@ -975,7 +968,6 @@ src/main/java/io/github/baileyseye/migration
 └── job/        runner, job state, audit repository
 
 src/test/java  unit tests + Testcontainers integration test
-samples/       standalone consumer example (not part of the build)
 ```
 
 ## License

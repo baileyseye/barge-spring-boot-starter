@@ -235,14 +235,6 @@ public class MigrationLauncher {
 }
 ```
 
-## Демо
-
-[`samples/demo-app`](samples/demo-app) содержит запускаемое сквозное демо: Docker поднимает Oracle Database
-Free 23 с 100 пользователями и 1000 заказами плюс PostgreSQL с целевой схемой, после чего приложение
-выполняет одноразовую миграцию без собственного кода миграции. Смотрите
-[README демо](samples/demo-app/README.md): там две команды Docker, ожидаемый вывод и проверочные
-запросы.
-
 ## Три способа запустить миграцию
 
 ### 1. Программно
@@ -689,8 +681,8 @@ barge:
       exit-after-completion: true
 ```
 
-Приложение-runner это обычное приложение Spring Boot; [`samples/demo-app`](samples/demo-app)
-даёт рабочий пример. Starter это библиотека, он не поставляет main-класс или драйверы баз данных.
+Приложение-runner это обычное приложение Spring Boot. Starter это библиотека, он не поставляет
+main-класс или драйверы баз данных.
 
 Kubernetes Job:
 
@@ -998,7 +990,6 @@ src/main/java/io/github/baileyseye/migration
 └── job/        runner, job state, audit repository
 
 src/test/java  unit tests + Testcontainers integration test
-samples/       standalone consumer example (not part of the build)
 ```
 
 ## Лицензия

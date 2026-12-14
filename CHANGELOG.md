@@ -53,6 +53,11 @@ All notable changes to this project are documented here. The format follows
 - `source-guard.fail-on-scn-change` now defaults to `true`; `table-parallelism` and
   `reload-non-resumable-tables` default to sequential/disabled.
 
+### Removed
+
+- `samples/demo-app` and the `consumer-smoke` CI job were removed; the README quick-start examples
+  cover usage.
+
 ## [0.5.0] - 2026-12-12
 
 Prepared in the repository; not published to Maven Central yet.
