@@ -19,6 +19,8 @@ class OracleToPostgresTypeMapperTest {
     assertThat(mapper.map("NUMBER", Types.NUMERIC, 12, 2)).isEqualTo("numeric(12,2)");
     assertThat(mapper.map("NUMBER", Types.NUMERIC, 4, -2)).isEqualTo("numeric(4,-2)");
     assertThat(mapper.map("NUMBER", Types.NUMERIC, 0, 0)).isEqualTo("numeric");
+    assertThat(mapper.map("NUMBER", Types.NUMERIC, 0, -127)).isEqualTo("numeric");
+    assertThat(mapper.map("NUMBER", Types.NUMERIC, 38, -127)).isEqualTo("numeric");
   }
 
   @Test
@@ -35,6 +37,7 @@ class OracleToPostgresTypeMapperTest {
     assertThat(mapper.map("BLOB", Types.BLOB, 0, 0)).isEqualTo("bytea");
     assertThat(mapper.map("RAW", Types.VARBINARY, 16, 0)).isEqualTo("bytea");
     assertThat(mapper.map("DATE", Types.TIMESTAMP, 0, 0)).isEqualTo("timestamp");
+    assertThat(mapper.map("DATE", Types.DATE, 0, 0)).isEqualTo("timestamp");
     assertThat(mapper.map("TIMESTAMP", Types.TIMESTAMP, 0, 0)).isEqualTo("timestamp");
     assertThat(mapper.map("TIMESTAMP WITH TIME ZONE", Types.TIMESTAMP_WITH_TIMEZONE, 0, 0))
       .isEqualTo("timestamptz");
@@ -49,6 +52,9 @@ class OracleToPostgresTypeMapperTest {
     assertThat(mapper.map("ROWID", Types.ROWID, 0, 0)).isEqualTo("varchar(18)");
     assertThat(mapper.map("BINARY_FLOAT", Types.FLOAT, 0, 0)).isEqualTo("real");
     assertThat(mapper.map("BINARY_DOUBLE", Types.DOUBLE, 0, 0)).isEqualTo("double precision");
+    assertThat(mapper.map("FLOAT", Types.FLOAT, 0, 0)).isEqualTo("numeric");
+    assertThat(mapper.map("FLOAT", Types.FLOAT, 126, 0)).isEqualTo("numeric");
+    assertThat(mapper.map("REAL", Types.REAL, 0, 0)).isEqualTo("numeric");
   }
 
   @Test

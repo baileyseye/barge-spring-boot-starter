@@ -71,9 +71,9 @@ public class MigrationStartupListener
     System.exit(code);
   }
 
-  /** A successful run exits with 0 even when validation mismatches are configured as non-fatal. */
+  /** One-shot mode exits with 0 only when the job succeeded and validation passed. */
   static boolean isSuccessful(MigrationReport report) {
-    return "SUCCEEDED".equals(report.status());
+    return "SUCCEEDED".equals(report.status()) && report.validated();
   }
 
   @Override

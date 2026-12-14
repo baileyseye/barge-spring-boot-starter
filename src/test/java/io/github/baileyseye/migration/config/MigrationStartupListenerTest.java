@@ -21,15 +21,22 @@ class MigrationStartupListenerTest {
   private final MigrationStartupListener listener = new MigrationStartupListener(runner, properties);
 
   @Test
-  void successfulReportIsSuccessfulEvenWhenValidationMismatchesAreNonFatal() {
+  void successfulReportWithoutPassedValidationIsNotSuccessful() {
     MigrationReport report = report("SUCCEEDED", false);
+
+    assertThat(MigrationStartupListener.isSuccessful(report)).isFalse();
+  }
+
+  @Test
+  void successfulValidatedReportIsSuccessful() {
+    MigrationReport report = report("SUCCEEDED", true);
 
     assertThat(MigrationStartupListener.isSuccessful(report)).isTrue();
   }
 
   @Test
   void failedReportIsNotSuccessful() {
-    MigrationReport report = report("FAILED", false);
+    MigrationReport report = report("FAILED", true);
 
     assertThat(MigrationStartupListener.isSuccessful(report)).isFalse();
   }

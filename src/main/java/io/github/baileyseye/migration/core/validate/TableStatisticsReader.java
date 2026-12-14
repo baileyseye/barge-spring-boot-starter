@@ -56,7 +56,7 @@ public class TableStatisticsReader {
     Map<String, ColumnMetadata> targetColumns = byLowerName(targetWriter.listColumns(plan.targetTable()));
     List<ColumnSpec> specs = new ArrayList<>();
 
-    for (ColumnPlan column : plan.columns()) {
+    for (ColumnPlan column : plan.validationColumns()) {
       ColumnMetadata source = sourceColumns.get(column.sourceColumn().toLowerCase(Locale.ROOT));
       ColumnMetadata target = targetColumns.get(column.targetColumn().toLowerCase(Locale.ROOT));
 
@@ -123,7 +123,7 @@ public class TableStatisticsReader {
         sql.append(", COUNT(").append(quoted).append(") AS nn_").append(index);
       }
 
-      boolean trimChar = isChar(spec.source()) || isChar(spec.target());
+      boolean trimChar = isChar(spec.target());
 
       switch (spec.kind()) {
         case NUMERIC -> sql

@@ -89,13 +89,28 @@ class TablePlannerTest {
   }
 
   @Test
-  void ignoresSourceColumnsThatDoNotExistInTarget() {
+  void failsOnSourceColumnsThatHaveNoTargetColumnByDefault() {
     givenTables("LEGACY");
     givenTargetTables("app");
     givenColumns("LEGACY", column("ID", Types.NUMERIC), column("OLD_COLUMN", Types.VARCHAR));
     givenColumns("app", column("id", Types.BIGINT));
     givenPrimaryKey("LEGACY", "ID");
     properties.getTableMapping().put("LEGACY", "app");
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("OLD_COLUMN")
+      .hasMessageContaining("fail-on-missing-target-column");
+  }
+
+  @Test
+  void ignoresSourceColumnsThatDoNotExistInTargetWhenStrictCoverageIsDisabled() {
+    givenTables("LEGACY");
+    givenTargetTables("app");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC), column("OLD_COLUMN", Types.VARCHAR));
+    givenColumns("app", column("id", Types.BIGINT));
+    givenPrimaryKey("LEGACY", "ID");
+    properties.setFailOnMissingTargetColumn(false);
     properties.getTableMapping().put("LEGACY", "app");
 
     List<TablePlan> plans = planner.buildPlans(null);
@@ -104,6 +119,131 @@ class TablePlannerTest {
       assertThat(plan.columns()).extracting("sourceColumn").containsExactly("ID");
       assertThat(plan.columns()).extracting("targetColumn").containsExactly("id");
     });
+  }
+
+  @Test
+  void failsWhenAnEligibleSourceTableHasNoTargetTableByDefault() {
+    givenTables("LEGACY");
+    givenTargetTables("other");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("does not exist")
+      .hasMessageContaining("fail-on-missing-target-table");
+  }
+
+  @Test
+  void failsWhenIncludeTablesContainsAnUnknownName() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC));
+    givenColumns("legacy", column("id", Types.BIGINT));
+    properties.setIncludeTables(List.of("TYPO"));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("typo")
+      .hasMessageContaining("does not match any source table");
+  }
+
+  @Test
+  void rejectsUnknownOracleTypesDuringPlanning() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      new ColumnMetadata("DATA", "ANYDATA", Types.OTHER, 0, 0, true, null, false)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(
+      new ColumnMetadata("data", "text", Types.VARCHAR, 100, 0, true, null, false)));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("unsupported Oracle type")
+      .hasMessageContaining("ANYDATA");
+  }
+
+  @Test
+  void rejectsNarrowingNumericMapping() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      new ColumnMetadata("AMOUNT", "NUMBER", Types.NUMERIC, 12, 4, true, null, false)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(
+      new ColumnMetadata("amount", "numeric", Types.NUMERIC, 10, 2, true, null, false)));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("Narrowing numeric mapping")
+      .hasMessageContaining("AMOUNT");
+  }
+
+  @Test
+  void rejectsTimestampPrecisionLossByDefaultAndAllowsItExplicitly() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      new ColumnMetadata("TS", "TIMESTAMP(9)", Types.TIMESTAMP, 0, 9, true, null, false)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(
+      new ColumnMetadata("ts", "timestamp", Types.TIMESTAMP, 29, 6, true, null, false)));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("fractional precision 9")
+      .hasMessageContaining("allow-timestamp-precision-loss");
+
+    properties.setAllowTimestampPrecisionLoss(true);
+
+    assertThat(planner.buildPlans(null)).hasSize(1);
+  }
+
+  @Test
+  void validatesGeneratedTargetColumnsWithoutWritingThem() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      column("ID", Types.NUMERIC),
+      new ColumnMetadata("DOUBLED", "VARCHAR2", Types.VARCHAR, 40, 0, true, null, false)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(
+      column("id", Types.BIGINT),
+      new ColumnMetadata("doubled", "text", Types.VARCHAR, 40, 0, true, null, false, true)));
+
+    List<TablePlan> plans = planner.buildPlans(null);
+
+    assertThat(plans).singleElement().satisfies(plan -> {
+      assertThat(plan.columns()).extracting("targetColumn").containsExactly("id");
+      assertThat(plan.validationColumns()).extracting("targetColumn")
+        .containsExactly("id", "doubled");
+      assertThat(plan.validationOnlyColumns()).extracting("targetColumn")
+        .containsExactly("doubled");
+    });
+  }
+
+  @Test
+  void rejectsUnmappedTargetColumnsWhenStrictModeIsEnabled() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    givenColumns("LEGACY", column("ID", Types.NUMERIC));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(
+      column("id", Types.BIGINT),
+      column("created_at", Types.TIMESTAMP, true, null, false)));
+    properties.setFailOnUnmappedTargetColumn(true);
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("created_at")
+      .hasMessageContaining("no source column");
+  }
+
+  @Test
+  void allowsTextSourceToJsonTarget() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      new ColumnMetadata("PAYLOAD", "VARCHAR2", Types.VARCHAR, 4000, 0, true, null, false)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(
+      new ColumnMetadata("payload", "jsonb", Types.OTHER, 0, 0, true, null, false)));
+
+    assertThat(planner.buildPlans(null)).hasSize(1);
   }
 
   @Test
@@ -122,12 +262,13 @@ class TablePlannerTest {
   }
 
   @Test
-  void allowsNonIntegerPrimaryKeyWithoutTargetColumn() {
+  void allowsNonIntegerPrimaryKeyWithoutTargetColumnWhenCoverageIsRelaxed() {
     givenTables("LOG");
     givenTargetTables("log");
     givenColumns("LOG", column("CODE", Types.VARCHAR), column("VALUE", Types.VARCHAR));
     givenColumns("log", column("value", Types.VARCHAR));
     givenPrimaryKey("LOG", "CODE");
+    properties.setFailOnMissingTargetColumn(false);
 
     List<TablePlan> plans = planner.buildPlans(null);
 
@@ -488,6 +629,92 @@ class TablePlannerTest {
       .hasMessageContaining("exceeds the 64-bit range");
   }
 
+  @Test
+  void groupsIndependentTablesIntoOneBatchAndChildrenIntoTheNext() {
+    givenTables("PARENT", "CHILD", "OTHER");
+    givenTargetTables("parent", "child", "other");
+    givenColumns("PARENT", column("ID", Types.NUMERIC));
+    givenColumns("CHILD", column("ID", Types.NUMERIC));
+    givenColumns("OTHER", column("ID", Types.NUMERIC));
+    givenColumns("parent", column("id", Types.BIGINT));
+    givenColumns("child", column("id", Types.BIGINT));
+    givenColumns("other", column("id", Types.BIGINT));
+    when(targetWriter.referencedTables("child")).thenReturn(List.of("parent"));
+
+    List<List<TablePlan>> batches = planner.buildPlanBatches(null);
+
+    assertThat(batches).hasSize(2);
+    assertThat(batches.get(0)).extracting(TablePlan::targetTable)
+      .containsExactlyInAnyOrder("parent", "other");
+    assertThat(batches.get(1)).extracting(TablePlan::targetTable).containsExactly("child");
+  }
+
+  @Test
+  void fallsBackToSequentialBatchesForAForeignKeyCycle() {
+    givenCycle();
+    properties.setPreLoadSql("classpath:sql/pre-load.sql");
+
+    List<List<TablePlan>> batches = planner.buildPlanBatches(null);
+
+    assertThat(batches).extracting(List::size).containsOnly(1);
+    assertThat(batches).hasSize(2);
+  }
+
+  @Test
+  void rejectsNarrowingCharacterMapping() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      new ColumnMetadata("NAME", "VARCHAR2", Types.VARCHAR, 4000, 0, true, null, false)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(
+      new ColumnMetadata("name", "varchar", Types.VARCHAR, 100, 0, true, null, false)));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("Narrowing character mapping")
+      .hasMessageContaining("NAME");
+  }
+
+  @Test
+  void rejectsBinaryDoubleIntoReal() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      new ColumnMetadata("VALUE", "BINARY_DOUBLE", Types.DOUBLE, 0, 0, true, null, false)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(
+      new ColumnMetadata("value", "real", Types.REAL, 24, 0, true, null, false)));
+
+    assertThatThrownBy(() -> planner.buildPlans(null))
+      .isInstanceOf(MigrationException.class)
+      .hasMessageContaining("Lossy floating-point mapping");
+  }
+
+  @Test
+  void allowsOracleFloatIntoNumeric() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      new ColumnMetadata("VALUE", "FLOAT", Types.FLOAT, 0, 0, true, null, false)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(
+      new ColumnMetadata("value", "numeric", Types.NUMERIC, 0, 0, true, null, false)));
+
+    assertThat(planner.buildPlans(null)).hasSize(1);
+  }
+
+  @Test
+  void allowsLossyTypeMappingsWhenExplicitlyEnabled() {
+    givenTables("LEGACY");
+    givenTargetTables("legacy");
+    when(metadataProvider.listColumns("LEGACY")).thenReturn(List.of(
+      new ColumnMetadata("AMOUNT", "NUMBER", Types.NUMERIC, 12, 4, true, null, false)));
+    when(targetWriter.listColumns("legacy")).thenReturn(List.of(
+      new ColumnMetadata("amount", "numeric", Types.NUMERIC, 10, 2, true, null, false)));
+
+    properties.setAllowLossyTypeMapping(true);
+
+    assertThat(planner.buildPlans(null)).hasSize(1);
+  }
+
   private void givenCycle() {
     givenTables("A_TABLE", "B_TABLE");
     givenTargetTables("a_table", "b_table");
@@ -527,7 +754,8 @@ class TablePlannerTest {
     boolean nullable,
     String defaultValue,
     boolean autoIncrement) {
-    return new ColumnMetadata(name, "TYPE", jdbcType, 10, 0, nullable, defaultValue, autoIncrement);
+    return new ColumnMetadata(name, typeNameFor(jdbcType), jdbcType, 10, 0, nullable, defaultValue,
+      autoIncrement);
   }
 
   private ColumnMetadata column(String name, String typeName, int jdbcType) {
@@ -535,7 +763,24 @@ class TablePlannerTest {
   }
 
   private ColumnMetadata column(String name, int jdbcType, int size) {
-    return new ColumnMetadata(name, "TYPE", jdbcType, size, 0, false, null, false);
+    return new ColumnMetadata(name, typeNameFor(jdbcType), jdbcType, size, 0, false, null, false);
+  }
+
+  private String typeNameFor(int jdbcType) {
+    return switch (jdbcType) {
+      case Types.NUMERIC, Types.DECIMAL, Types.TINYINT, Types.SMALLINT, Types.INTEGER,
+        Types.BIGINT -> "NUMBER";
+      case Types.VARCHAR, Types.NVARCHAR, Types.LONGVARCHAR -> "VARCHAR2";
+      case Types.CHAR, Types.NCHAR -> "CHAR";
+      case Types.TIMESTAMP -> "TIMESTAMP";
+      case Types.TIMESTAMP_WITH_TIMEZONE -> "TIMESTAMP WITH TIME ZONE";
+      case Types.DATE -> "DATE";
+      case Types.BOOLEAN, Types.BIT -> "BOOLEAN";
+      case Types.BLOB -> "BLOB";
+      case Types.CLOB -> "CLOB";
+      case Types.BINARY, Types.VARBINARY -> "RAW";
+      default -> "NUMBER";
+    };
   }
 
   private ColumnMetadata numberColumn(String name, int size, int scale) {

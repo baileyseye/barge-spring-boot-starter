@@ -87,7 +87,8 @@ class MigrationEngineTest {
   }
 
   @Test
-  void doesNotClaimValidationRanForAnEmptyPlan() {
+  void doesNotClaimValidationRanForAnEmptyPlanWhenAllowed() {
+    properties.setFailOnEmptyPlan(false);
     when(planner.buildPlans(any())).thenReturn(List.of());
 
     MigrationReport report = engine.migrate("job-1", null, state);
@@ -95,6 +96,15 @@ class MigrationEngineTest {
     assertThat(report.validated()).isFalse();
     assertThat(report.tables()).isEmpty();
     verify(validator, never()).validate(anyList());
+  }
+
+  @Test
+  void failsAnEmptyPlanByDefault() {
+    when(planner.buildPlans(any())).thenReturn(List.of());
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(MigrationConfigurationException.class)
+      .hasMessageContaining("no tables to load");
   }
 
   @Test
@@ -195,6 +205,7 @@ class MigrationEngineTest {
 
   @Test
   void reportsValidatedFlagFromConfigurationWhenThereAreNoPlans() {
+    properties.setFailOnEmptyPlan(false);
     when(planner.buildPlans(any())).thenReturn(List.of());
     properties.setValidateAfterLoad(false);
 
@@ -375,6 +386,67 @@ class MigrationEngineTest {
 
     verify(auditRepository, times(2)).updateProgress(
       anyString(), anyString(), anyInt(), anyInt(), anyLong());
+  }
+
+  @Test
+  void verifiesTheSourceGuardAgainAfterValidation() {
+    engine.migrate("job-1", null, state);
+
+    verify(sourceGuard, times(2)).verify(any());
+    verify(auditRepository).recordSourceScn("job-1", null);
+  }
+
+  @Test
+  void loadsIndependentTablesInParallelBatches() {
+    properties.setTableParallelism(2);
+    TablePlan secondPlan = new TablePlan(
+      "src2", "app_orders", List.of(new ColumnPlan("ID", "id", "BIGINT")), null, null);
+    when(planner.buildPlanBatches(any())).thenReturn(List.of(List.of(plan, secondPlan)));
+    when(transactionTemplate.execute(any())).thenReturn(1L);
+    doAnswer(invocation -> {
+      @SuppressWarnings("unchecked")
+      Consumer<RowChunk> consumer = invocation.getArgument(5);
+      consumer.accept(new RowChunk(List.of(Map.of("ID", 1L)), 1L));
+
+      return null;
+    }).when(rowReader).forEachChunk(anyString(), anyList(), any(), any(), anyInt(), any());
+
+    MigrationReport report = engine.migrate("job-1", null, state);
+
+    assertThat(report.tables()).hasSize(2);
+    assertThat(report.rowsLoaded()).isEqualTo(2);
+    verify(planner).buildPlanBatches(any());
+    verify(targetWriter, times(2)).restartSequences(anyString());
+  }
+
+  @Test
+  void truncatesAndReloadsANonResumableTargetTableWhenEnabled() {
+    properties.setResumeEnabled(true);
+    properties.setReloadNonResumableTables(true);
+    when(targetWriter.isEmpty("app_users")).thenReturn(false);
+    when(transactionTemplate.execute(any())).thenReturn(1L);
+    doAnswer(invocation -> {
+      @SuppressWarnings("unchecked")
+      Consumer<RowChunk> consumer = invocation.getArgument(5);
+      consumer.accept(new RowChunk(List.of(Map.of("ID", 1L)), 1L));
+
+      return null;
+    }).when(rowReader).forEachChunk(anyString(), anyList(), any(), any(), anyInt(), any());
+
+    MigrationReport report = engine.migrate("job-1", null, state);
+
+    verify(targetWriter).truncate(List.of("app_users"));
+    assertThat(report.rowsLoaded()).isEqualTo(1);
+  }
+
+  @Test
+  void rejectsANonResumableTargetTableByDefault() {
+    properties.setResumeEnabled(true);
+    when(targetWriter.isEmpty("app_users")).thenReturn(false);
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(MigrationConflictException.class)
+      .hasMessageContaining("reload-non-resumable-tables");
   }
 
   @Test

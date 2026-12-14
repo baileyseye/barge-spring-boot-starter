@@ -7,6 +7,7 @@ import io.github.baileyseye.migration.core.metadata.MetadataProvider;
 import io.github.baileyseye.migration.core.model.ColumnMetadata;
 import io.github.baileyseye.migration.core.model.ColumnPlan;
 import io.github.baileyseye.migration.core.model.TablePlan;
+import io.github.baileyseye.migration.core.util.JsonCanonicalizer;
 import io.github.baileyseye.migration.core.util.ReflectionMethods;
 import io.github.baileyseye.migration.core.util.TemporalValues;
 import io.github.baileyseye.migration.core.writer.CopyValueFormatter;
@@ -98,7 +99,7 @@ public class TableChecksumReader {
     Map<String, ColumnMetadata> targetColumns = byLowerName(targetWriter.listColumns(plan.targetTable()));
     List<ColumnSpec> specs = new ArrayList<>();
 
-    for (ColumnPlan column : plan.columns()) {
+    for (ColumnPlan column : plan.validationColumns()) {
       ColumnMetadata source = sourceColumns.get(column.sourceColumn().toLowerCase(Locale.ROOT));
       ColumnMetadata target = targetColumns.get(column.targetColumn().toLowerCase(Locale.ROOT));
 
@@ -203,7 +204,12 @@ public class TableChecksumReader {
     digest.update(value);
   }
 
-  private byte[] scalar(Object value, ColumnSpec spec) {
+  private byte[] scalar(Object value, ColumnSpec spec) throws SQLException, IOException {
+    if (spec.kind() == FieldKind.JSON) {
+      return JsonCanonicalizer.canonicalize(jsonText(value))
+        .getBytes(StandardCharsets.UTF_8);
+    }
+
     if (spec.kind() == FieldKind.NUMERIC) {
       return new BigDecimal(value.toString()).stripTrailingZeros().toPlainString()
         .getBytes(StandardCharsets.UTF_8);
@@ -267,7 +273,7 @@ public class TableChecksumReader {
   }
 
   private Object trimChar(Object value, ColumnSpec spec) {
-    if (!isChar(spec.source()) && !isChar(spec.target())) {
+    if (!isChar(spec.target())) {
       return value;
     }
 
@@ -275,12 +281,57 @@ public class TableChecksumReader {
       return value;
     }
 
-    return String.valueOf(value).stripTrailing();
+    return stripTrailingSpaces(String.valueOf(value));
+  }
+
+  private String stripTrailingSpaces(String value) {
+    int end = value.length();
+
+    while (end > 0 && value.charAt(end - 1) == ' ') {
+      end--;
+    }
+
+    return value.substring(0, end);
+  }
+
+  private String jsonText(Object value) throws SQLException, IOException {
+    if (value instanceof Clob clob) {
+      StringBuilder text = new StringBuilder();
+
+      try (Reader reader = clob.getCharacterStream()) {
+        char[] buffer = new char[8192];
+        int count;
+
+        while ((count = reader.read(buffer)) != -1) {
+          text.append(buffer, 0, count);
+        }
+      }
+
+      return text.toString();
+    }
+
+    if (value instanceof SQLXML sqlxml) {
+      return sqlxml.getString();
+    }
+
+    if (value instanceof byte[] bytes) {
+      return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    return value.toString();
   }
 
   private boolean isChar(ColumnMetadata column) {
     return column.jdbcType() == java.sql.Types.CHAR
       || column.jdbcType() == java.sql.Types.NCHAR;
+  }
+
+  private boolean isJsonColumn(ColumnMetadata column) {
+    String typeName = column.typeName() == null
+      ? ""
+      : column.typeName().trim().toLowerCase(Locale.ROOT);
+
+    return typeName.equals("json") || typeName.equals("jsonb");
   }
 
   private byte[] textDigest(Object value) throws SQLException, IOException {
@@ -529,6 +580,10 @@ public class TableChecksumReader {
       return sourceType.contains("YEAR") ? FieldKind.INTERVAL_YM : FieldKind.INTERVAL_DS;
     }
 
+    if (isJsonColumn(target)) {
+      return FieldKind.JSON;
+    }
+
     if (isTimestampWithTimeZone(target)) {
       return FieldKind.TIMESTAMP_TZ;
     }
@@ -641,6 +696,7 @@ public class TableChecksumReader {
     TIME,
     TEXT,
     BINARY,
+    JSON,
     OTHER
   }
 

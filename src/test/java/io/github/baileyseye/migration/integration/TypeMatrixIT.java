@@ -179,10 +179,12 @@ class TypeMatrixIT {
     MigrationReport aggregate = run(Map.of(
       "barge.migration.include-tables[0]", "app_precision",
       "barge.migration.truncate-before-load", "true",
+      "barge.migration.allow-timestamp-precision-loss", "true",
       "barge.migration.validate-checksums", "false"));
     MigrationReport checksum = run(Map.of(
       "barge.migration.include-tables[0]", "app_precision",
       "barge.migration.truncate-before-load", "true",
+      "barge.migration.allow-timestamp-precision-loss", "true",
       "barge.migration.validate-checksums", "true"));
 
     assertThat(aggregate.status()).isEqualTo("SUCCEEDED");

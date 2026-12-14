@@ -5,6 +5,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.baileyseye.migration.core.MigrationEngine;
@@ -39,5 +41,20 @@ class MigrationRunnerTest {
       .when(auditRepository).fail(anyString(), anyString());
 
     assertThatThrownBy(() -> runner.runAll()).isSameAs(migrationFailure);
+  }
+
+  @Test
+  void buildsAPlanWithoutTouchingTheAuditTable() {
+    runner.plan();
+
+    verify(engine).plan(null);
+    verifyNoInteractions(auditRepository);
+  }
+
+  @Test
+  void rejectsABlankTableNameForPlan() {
+    assertThatThrownBy(() -> runner.plan(" "))
+      .isInstanceOf(IllegalArgumentException.class)
+      .hasMessageContaining("must not be empty");
   }
 }

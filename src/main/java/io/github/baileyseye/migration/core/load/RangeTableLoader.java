@@ -41,21 +41,26 @@ public class RangeTableLoader {
   private static final long PROGRESS_INTERVAL_NANOS = 1_000_000_000L;
 
   private final BargeMigrationProperties properties;
-  private final ThreadLocal<Boolean> shutdownTimedOut = ThreadLocal.withInitial(() -> false);
+  private final AtomicBoolean shutdownTimedOut = new AtomicBoolean();
   private volatile boolean sharedPoolWarningLogged;
 
   public RangeTableLoader(BargeMigrationProperties properties) {
     this.properties = properties;
   }
 
-  /** Returns whether the last range load on this thread left workers running after the timeout. */
+  /** Returns whether any range load in this job left workers running after the timeout. */
   public boolean isShutdownTimedOut() {
     return shutdownTimedOut.get();
   }
 
-  /** Clears the shutdown-timeout marker before a new migration starts on this thread. */
+  /** Clears the shutdown-timeout marker before a new migration starts. */
   public void resetShutdownTimeout() {
     shutdownTimedOut.set(false);
+  }
+
+  /** Marks that a worker did not stop and the advisory lock must be held until JVM exit. */
+  public void markShutdownTimedOut() {
+    shutdownTimedOut.set(true);
   }
 
   /**

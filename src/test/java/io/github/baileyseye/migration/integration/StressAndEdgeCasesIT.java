@@ -249,7 +249,8 @@ class StressAndEdgeCasesIT {
          AnnotationConfigApplicationContext context = context(target,
            Map.of("barge.migration.include-tables[0]", "stress_src",
              "barge.migration.range-parallelism", "4",
-             "barge.migration.chunk-size", "2000"))) {
+             "barge.migration.chunk-size", "2000",
+             "barge.migration.allow-timestamp-precision-loss", "true"))) {
       MigrationRunner runner = context.getBean(MigrationRunner.class);
       MigrationReport report = runner.runAll();
 

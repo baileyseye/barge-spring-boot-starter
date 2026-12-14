@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import io.github.baileyseye.migration.config.BargeMigrationProperties;
 import io.github.baileyseye.migration.core.exception.MigrationConfigurationException;
+import io.github.baileyseye.migration.core.exception.MigrationConflictException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -53,6 +54,15 @@ class OracleSourceGuardTest {
       .thenThrow(new IllegalStateException("no select"));
 
     assertThat(guard.capture().scn()).isNull();
+  }
+
+  @Test
+  void failsWhenScnChangesDuringTheLoadByDefault() {
+    when(jdbcTemplate.queryForObject(eq(FLASHBACK), eq(Long.class))).thenReturn(101L);
+
+    assertThatThrownBy(() -> guard.verify(new OracleSourceGuard.Snapshot(0, 100L)))
+      .isInstanceOf(MigrationConflictException.class)
+      .hasMessageContaining("SCN changed");
   }
 
   @Test

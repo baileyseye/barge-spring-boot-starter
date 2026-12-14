@@ -39,6 +39,12 @@ public class BargeMigrationProperties implements InitializingBean {
   private int parallelism = 1;
 
   /**
+   * Number of tables at the same foreign-key dependency level loaded concurrently. Values above 1
+   * require enough source and target pool connections for all workers. Default: 1 (sequential).
+   */
+  private int tableParallelism = 1;
+
+  /**
    * How long shutdown waits for an in-flight async job or for range-worker cleanup after a failure,
    * in seconds.
    */
@@ -106,6 +112,12 @@ public class BargeMigrationProperties implements InitializingBean {
   /** Continue an interrupted initial load from the maximum target primary key. */
   private boolean resumeEnabled = false;
 
+  /**
+   * When {@code resume-enabled=true} and a target table without a single numeric primary key is
+   * non-empty, truncate and reload just that table instead of failing. Default: false.
+   */
+  private boolean reloadNonResumableTables = false;
+
   /** Compare source and target aggregate statistics after the load. */
   private boolean validateAfterLoad = true;
 
@@ -119,6 +131,41 @@ public class BargeMigrationProperties implements InitializingBean {
 
   /** Fail the job when validation finds a mismatch. */
   private boolean failOnValidationMismatch = true;
+
+  /**
+   * Fail planning when an eligible source table has no target table. Disable only when the target
+   * schema intentionally contains a subset of the source schema and uncovered tables are expected.
+   */
+  private boolean failOnMissingTargetTable = true;
+
+  /**
+   * Fail planning when a source column has no target column. Disable only when dropping source
+   * columns is intentional; when disabled, each skipped column is logged as a warning.
+   */
+  private boolean failOnMissingTargetColumn = true;
+
+  /**
+   * Fail planning when a target column has no source column and would be filled with NULL, a
+   * default or an identity value. Default: false, because target-only audit columns are common;
+   * every such column is logged as a warning.
+   */
+  private boolean failOnUnmappedTargetColumn = false;
+
+  /** Fail a job when planning selects no tables. Default: true. */
+  private boolean failOnEmptyPlan = true;
+
+  /**
+   * Allow loading Oracle TIMESTAMP with fractional precision above 6 into PostgreSQL timestamp,
+   * where PostgreSQL rounds to microseconds. Default: false (fail planning instead of losing
+   * sub-microsecond digits silently).
+   */
+  private boolean allowTimestampPrecisionLoss = false;
+
+  /**
+   * Allow numeric narrowing or otherwise lossy type mappings detected by planning (for example
+   * NUMBER(38,10) into numeric(19,4), or BINARY_DOUBLE into real). Default: false.
+   */
+  private boolean allowLossyTypeMapping = false;
 
   /**
    * Include {@code COUNT(DISTINCT column)} in aggregate validation. Disable it for very wide tables
@@ -179,6 +226,7 @@ public class BargeMigrationProperties implements InitializingBean {
     require(fetchSize >= 1, "barge.migration.fetch-size must be >= 1");
     require(maxLobPageBytes >= 0, "barge.migration.max-lob-page-bytes must be >= 0");
     require(parallelism >= 1, "barge.migration.parallelism must be >= 1");
+    require(tableParallelism >= 1, "barge.migration.table-parallelism must be >= 1");
     require(shutdownTimeoutSeconds >= 0,
       "barge.migration.shutdown-timeout-seconds must be >= 0");
     require(rangeLoadTimeoutSeconds >= 0,
@@ -209,10 +257,15 @@ public class BargeMigrationProperties implements InitializingBean {
       "barge.migration.audit.stale-after must be >= 0");
 
     if (target.getUrl() != null && !target.getUrl().isBlank()) {
-      require(rangeParallelism <= source.getMaxPoolSize(),
-        "barge.migration.range-parallelism must be <= barge.migration.source.max-pool-size");
-      require(rangeParallelism + 1 <= target.getMaxPoolSize(),
-        "barge.migration.range-parallelism + 1 must be <= barge.migration.target.max-pool-size");
+      long requiredSourceConnections = (long) tableParallelism * rangeParallelism;
+      long requiredTargetConnections = (long) tableParallelism * rangeParallelism + 1;
+
+      require(requiredSourceConnections <= source.getMaxPoolSize(),
+        "barge.migration.table-parallelism * range-parallelism must be <= "
+          + "barge.migration.source.max-pool-size");
+      require(requiredTargetConnections <= target.getMaxPoolSize(),
+        "barge.migration.table-parallelism * range-parallelism + 1 must be <= "
+          + "barge.migration.target.max-pool-size");
     }
   }
 
@@ -256,6 +309,14 @@ public class BargeMigrationProperties implements InitializingBean {
 
   public void setParallelism(int parallelism) {
     this.parallelism = parallelism;
+  }
+
+  public int getTableParallelism() {
+    return tableParallelism;
+  }
+
+  public void setTableParallelism(int tableParallelism) {
+    this.tableParallelism = tableParallelism;
   }
 
   public int getShutdownTimeoutSeconds() {
@@ -354,6 +415,14 @@ public class BargeMigrationProperties implements InitializingBean {
     this.resumeEnabled = resumeEnabled;
   }
 
+  public boolean isReloadNonResumableTables() {
+    return reloadNonResumableTables;
+  }
+
+  public void setReloadNonResumableTables(boolean reloadNonResumableTables) {
+    this.reloadNonResumableTables = reloadNonResumableTables;
+  }
+
   public boolean isValidateAfterLoad() {
     return validateAfterLoad;
   }
@@ -376,6 +445,54 @@ public class BargeMigrationProperties implements InitializingBean {
 
   public void setFailOnValidationMismatch(boolean failOnValidationMismatch) {
     this.failOnValidationMismatch = failOnValidationMismatch;
+  }
+
+  public boolean isFailOnMissingTargetTable() {
+    return failOnMissingTargetTable;
+  }
+
+  public void setFailOnMissingTargetTable(boolean failOnMissingTargetTable) {
+    this.failOnMissingTargetTable = failOnMissingTargetTable;
+  }
+
+  public boolean isFailOnMissingTargetColumn() {
+    return failOnMissingTargetColumn;
+  }
+
+  public void setFailOnMissingTargetColumn(boolean failOnMissingTargetColumn) {
+    this.failOnMissingTargetColumn = failOnMissingTargetColumn;
+  }
+
+  public boolean isFailOnUnmappedTargetColumn() {
+    return failOnUnmappedTargetColumn;
+  }
+
+  public void setFailOnUnmappedTargetColumn(boolean failOnUnmappedTargetColumn) {
+    this.failOnUnmappedTargetColumn = failOnUnmappedTargetColumn;
+  }
+
+  public boolean isFailOnEmptyPlan() {
+    return failOnEmptyPlan;
+  }
+
+  public void setFailOnEmptyPlan(boolean failOnEmptyPlan) {
+    this.failOnEmptyPlan = failOnEmptyPlan;
+  }
+
+  public boolean isAllowTimestampPrecisionLoss() {
+    return allowTimestampPrecisionLoss;
+  }
+
+  public void setAllowTimestampPrecisionLoss(boolean allowTimestampPrecisionLoss) {
+    this.allowTimestampPrecisionLoss = allowTimestampPrecisionLoss;
+  }
+
+  public boolean isAllowLossyTypeMapping() {
+    return allowLossyTypeMapping;
+  }
+
+  public void setAllowLossyTypeMapping(boolean allowLossyTypeMapping) {
+    this.allowLossyTypeMapping = allowLossyTypeMapping;
   }
 
   public boolean isValidateDistinctCounts() {
@@ -561,8 +678,12 @@ public class BargeMigrationProperties implements InitializingBean {
     /** Capture and log the source SCN before and after the load. */
     private boolean captureScn = true;
 
-    /** Fail when the SCN changed during the load. Off by default: unrelated DB activity also moves SCN. */
-    private boolean failOnScnChange = false;
+    /**
+     * Fail when the SCN changed during the load. On by default: a downtime migration must run
+     * against a frozen snapshot or an idle source. Disable only when unrelated database activity
+     * is known to move the SCN while business tables stay untouched.
+     */
+    private boolean failOnScnChange = true;
 
     /**
      * Fail when the SCN cannot be read at all. Off by default: the guard falls back from

@@ -20,8 +20,15 @@ class BargeMigrationPropertiesTest {
     assertThat(properties.getSourceGuard().isEnabled()).isTrue();
     assertThat(properties.getSourceGuard().isRequireIdle()).isTrue();
     assertThat(properties.getSourceGuard().isCaptureScn()).isTrue();
-    assertThat(properties.getSourceGuard().isFailOnScnChange()).isFalse();
+    assertThat(properties.getSourceGuard().isFailOnScnChange()).isTrue();
     assertThat(properties.getSourceGuard().isRequireScn()).isFalse();
+    assertThat(properties.isFailOnMissingTargetTable()).isTrue();
+    assertThat(properties.isFailOnMissingTargetColumn()).isTrue();
+    assertThat(properties.isFailOnUnmappedTargetColumn()).isFalse();
+    assertThat(properties.isFailOnEmptyPlan()).isTrue();
+    assertThat(properties.isAllowTimestampPrecisionLoss()).isFalse();
+    assertThat(properties.isAllowLossyTypeMapping()).isFalse();
+    assertThat(properties.getTableParallelism()).isEqualTo(1);
 
     assertThat(properties.getPreLoadSql()).isNull();
     assertThat(properties.getPostLoadSql()).isNull();
@@ -36,6 +43,7 @@ class BargeMigrationPropertiesTest {
 
     assertThat(properties.isTruncateBeforeLoad()).isFalse();
     assertThat(properties.isResumeEnabled()).isFalse();
+    assertThat(properties.isReloadNonResumableTables()).isFalse();
     assertThat(properties.getParallelism()).isEqualTo(1);
 
     assertThat(properties.getBootstrap().isEnabled()).isTrue();
@@ -138,6 +146,29 @@ class BargeMigrationPropertiesTest {
     properties.setRangeParallelism(4);
 
     properties.afterPropertiesSet();
+  }
+
+  @Test
+  void rejectsInvalidTableParallelism() {
+    BargeMigrationProperties properties = new BargeMigrationProperties();
+    properties.setTableParallelism(0);
+
+    assertThatThrownBy(properties::afterPropertiesSet)
+      .isInstanceOf(MigrationConfigurationException.class)
+      .hasMessageContaining("table-parallelism");
+  }
+
+  @Test
+  void rejectsTableParallelismBeyondThePools() {
+    BargeMigrationProperties properties = new BargeMigrationProperties();
+    properties.getTarget().setUrl("jdbc:postgresql://localhost:5432/app");
+    properties.getTarget().setMaxPoolSize(10);
+    properties.getSource().setMaxPoolSize(2);
+    properties.setTableParallelism(3);
+
+    assertThatThrownBy(properties::afterPropertiesSet)
+      .isInstanceOf(MigrationConfigurationException.class)
+      .hasMessageContaining("table-parallelism");
   }
 
   @Test

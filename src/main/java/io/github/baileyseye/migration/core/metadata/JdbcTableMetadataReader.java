@@ -25,8 +25,9 @@ public final class JdbcTableMetadataReader {
 
   /**
    * Reads columns through JDBC metadata. When {@code excludeGenerated} is true, columns reported as
-   * {@code IS_GENERATEDCOLUMN=YES} are omitted; the target writer uses this to avoid putting a
-   * PostgreSQL generated column into a {@code COPY} statement.
+   * {@code IS_GENERATEDCOLUMN=YES} are omitted. The target writer reads them with their
+   * {@link ColumnMetadata#generated()} flag so planning can validate generated values without
+   * writing them into {@code COPY}.
    */
   public static List<ColumnMetadata> readColumns(
     Connection connection,
@@ -49,7 +50,9 @@ public final class JdbcTableMetadataReader {
           continue;
         }
 
-        if (excludeGenerated && isGeneratedColumn(resultSet)) {
+        boolean generated = isGeneratedColumn(resultSet);
+
+        if (excludeGenerated && generated) {
           continue;
         }
 
@@ -61,7 +64,8 @@ public final class JdbcTableMetadataReader {
           resultSet.getInt("DECIMAL_DIGITS"),
           resultSet.getInt("NULLABLE") != DatabaseMetaData.columnNoNulls,
           resultSet.getString("COLUMN_DEF"),
-          "YES".equalsIgnoreCase(resultSet.getString("IS_AUTOINCREMENT"))));
+          "YES".equalsIgnoreCase(resultSet.getString("IS_AUTOINCREMENT")),
+          generated));
       }
     }
 

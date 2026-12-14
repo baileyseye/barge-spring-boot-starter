@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.baileyseye.migration.config.BargeMigrationAutoConfiguration;
 import io.github.baileyseye.migration.core.exception.MigrationConfigurationException;
+import io.github.baileyseye.migration.core.exception.MigrationValidationException;
 import io.github.baileyseye.migration.core.model.MigrationReport;
 import io.github.baileyseye.migration.job.MigrationRunner;
 import java.sql.Connection;
@@ -73,6 +74,13 @@ class DowntimeFeaturesIT {
         + "id NUMBER(19) PRIMARY KEY, value VARCHAR2(20))");
       statement.execute("INSERT INTO legacy_min_key VALUES "
         + "(-9223372036854775808, 'min')");
+      statement.execute("CREATE TABLE legacy_json ("
+        + "id NUMBER(10) PRIMARY KEY, payload CLOB)");
+      statement.execute("INSERT INTO legacy_json VALUES "
+        + "(1, TO_CLOB('{\"b\": 2, \"a\": [1, true]}'))");
+      statement.execute("CREATE TABLE legacy_generated ("
+        + "id NUMBER(10) PRIMARY KEY, value VARCHAR2(20), doubled VARCHAR2(40))");
+      statement.execute("INSERT INTO legacy_generated VALUES (1, 'abc', 'WRONG')");
     }
 
     try (
@@ -89,6 +97,9 @@ class DowntimeFeaturesIT {
       statement.execute("CREATE TABLE app_parallel_lobs ("
         + "id BIGINT PRIMARY KEY, c TEXT, b BYTEA)");
       statement.execute("CREATE TABLE app_min_key (id BIGINT PRIMARY KEY, value TEXT)");
+      statement.execute("CREATE TABLE app_json (id BIGINT PRIMARY KEY, payload JSONB)");
+      statement.execute("CREATE TABLE app_generated (id BIGINT PRIMARY KEY, value TEXT,"
+        + " doubled TEXT GENERATED ALWAYS AS (value || value) STORED)");
     }
   }
 
@@ -101,6 +112,8 @@ class DowntimeFeaturesIT {
     jdbc.execute("TRUNCATE TABLE migration_target.app_scoped RESTART IDENTITY");
     jdbc.execute("TRUNCATE TABLE app_parallel_lobs");
     jdbc.execute("TRUNCATE TABLE app_min_key");
+    jdbc.execute("TRUNCATE TABLE app_json");
+    jdbc.execute("TRUNCATE TABLE app_generated");
     jdbc.execute("DROP INDEX IF EXISTS idx_app_users_name");
   }
 
@@ -221,6 +234,53 @@ class DowntimeFeaturesIT {
     assertThat(count("migration_target.app_scoped")).isEqualTo(SCOPED_ROWS);
     assertThat(sequenceLastValue("migration_target.app_scoped_id_seq"))
       .isGreaterThanOrEqualTo(SCOPED_ROWS);
+  }
+
+  @Test
+  void comparesJsonValuesCanonically() throws Exception {
+    Map<String, String> options = new HashMap<>();
+    options.put("barge.migration.include-tables[0]", "LEGACY_JSON");
+    options.put("barge.migration.truncate-before-load", "true");
+    options.put("barge.migration.table-mapping.LEGACY_JSON", "app_json");
+
+    MigrationReport report = run(options);
+
+    assertThat(report.status()).isEqualTo("SUCCEEDED");
+    assertThat(report.validated()).isTrue();
+    assertThat(queryString("SELECT payload->>'b' FROM app_json WHERE id = 1")).isEqualTo("2");
+    assertThat(queryString("SELECT payload->'a'->>1 FROM app_json WHERE id = 1")).isEqualTo("true");
+  }
+
+  @Test
+  void failsWhenAGeneratedTargetColumnDoesNotMatchTheSource() {
+    Map<String, String> options = new HashMap<>();
+    options.put("barge.migration.include-tables[0]", "LEGACY_GENERATED");
+    options.put("barge.migration.truncate-before-load", "true");
+    options.put("barge.migration.table-mapping.LEGACY_GENERATED", "app_generated");
+
+    assertThatThrownBy(() -> run(options))
+      .isInstanceOf(MigrationValidationException.class)
+      .hasMessageContaining("doubled");
+  }
+
+  @Test
+  void loadsIndependentTablesInParallel() throws Exception {
+    Map<String, String> options = new HashMap<>();
+    options.put("barge.migration.include-tables[0]", "LEGACY_USERS");
+    options.put("barge.migration.include-tables[1]", "LEGACY_BULK");
+    options.put("barge.migration.truncate-before-load", "true");
+    options.put("barge.migration.table-parallelism", "2");
+    options.put("barge.migration.table-mapping.LEGACY_USERS", "app_users");
+    options.put("barge.migration.table-mapping.LEGACY_BULK", "app_bulk");
+    options.put("barge.migration.column-mapping.LEGACY_USERS.LEGACY_NAME", "name");
+
+    MigrationReport report = run(options);
+
+    assertThat(report.status()).isEqualTo("SUCCEEDED");
+    assertThat(report.validated()).isTrue();
+    assertThat(report.rowsLoaded()).isEqualTo(USER_ROWS + BULK_ROWS);
+    assertThat(count("app_users")).isEqualTo(USER_ROWS);
+    assertThat(count("app_bulk")).isEqualTo(BULK_ROWS);
   }
 
   private MigrationReport run(Map<String, String> options) {

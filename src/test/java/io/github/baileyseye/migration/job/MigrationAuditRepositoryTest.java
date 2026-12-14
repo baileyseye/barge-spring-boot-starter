@@ -31,4 +31,15 @@ class MigrationAuditRepositoryTest {
 
     assertThat(repository.statusIndexName()).hasSizeLessThanOrEqualTo(63);
   }
+
+  @Test
+  void redactsCopyValuesAndTruncatesAuditErrors() {
+    String error = "ERROR: invalid input syntax\nWHERE: COPY app_users, line 1, column name: \"secret value\"";
+    String sanitized = MigrationAuditRepository.sanitizeError(error);
+
+    assertThat(sanitized).contains("column name: [redacted]").doesNotContain("secret value");
+
+    String longError = MigrationAuditRepository.sanitizeError("x".repeat(5_000));
+    assertThat(longError).hasSizeLessThan(4_100).endsWith("[truncated]");
+  }
 }

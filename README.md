@@ -53,17 +53,22 @@ io.github.baileyseye:barge-spring-boot-starter:0.5.0
 - CLOB/BLOB values are streamed into `COPY` in single-stream mode; parallel range mode materializes
   one page at a time so LOB locators stay valid after the source connection is released.
 - Initial-load only: rows are inserted with `COPY`, and the number of copied rows is verified.
-- Table order derived from PostgreSQL foreign keys; cycles between tables are accepted when a pre-load
-  SQL script drops the constraints. A self-referencing foreign key is ignored for ordering and logged
-  as a warning.
+- Strict planning: unmapped source tables/columns, empty plans, unknown Oracle types and narrowing
+  numeric/character/timestamp/timezone mappings fail before the load; `runner.plan()` performs the
+  same checks as a read-only pre-window dry run.
+- Table order derived from PostgreSQL foreign keys; independent tables can be loaded concurrently
+  with `table-parallelism`. Cycles between tables are accepted when a pre-load SQL script drops the
+  constraints. A self-referencing foreign key is ignored for ordering and logged as a warning.
 - Resume an interrupted initial load from `MAX(primary key)`.
 - Optional parallel key-range loading with per-range resume.
 - Optional source-to-target table and column mapping.
 - Optional pre-load and post-load SQL scripts executed against the target.
 - Optional `VACUUM (ANALYZE)` after the validation phase.
 - Aggregate validation after load: row/non-null/distinct counts, numeric sums, MIN/MAX, text/binary
-  length and boolean true-counts.
-- Full-table SHA-256 multiset checksum comparison between source and target.
+  length and boolean true-counts. Read-only generated target columns are validated against matching
+  source columns too.
+- Full-table SHA-256 multiset checksum comparison between source and target, with canonical JSON
+  comparison for `json`/`jsonb` targets.
 - Identity/sequence position validation against `MAX(column)`.
 - Oracle source idle check and SCN capture around the load, with a soft SCN fallback.
 - Durable job audit, progress and cancellation.
@@ -74,13 +79,14 @@ io.github.baileyseye:barge-spring-boot-starter:0.5.0
 
 The built-in reader supports the Oracle types listed above. Values are compared as follows:
 
-- `CHAR`/`NCHAR` trailing padding is ignored on both sides, because Oracle pads and PostgreSQL
-  stores `char(n)` without trailing blanks.
+- `CHAR`/`NCHAR` trailing padding is normalized only when the target column is also `char`/`nchar`.
+  When Oracle `CHAR` is loaded into `text`/`varchar`, the padded value is preserved and compared
+  strictly so trailing-space differences are not hidden.
 - `RAW` and `BLOB` are compared as bytes; `CLOB` is compared as UTF-8 text.
 - `TIMESTAMP WITH TIME ZONE` is compared as an instant, independent of the JDBC session time zone.
-- `TIMESTAMP` values are compared at PostgreSQL precision: nanoseconds from Oracle `TIMESTAMP(9)` are
-  rounded to microseconds on both sides, so a successful load does not fail validation only because
-  PostgreSQL rounded the value.
+- `TIMESTAMP` values are compared at PostgreSQL precision. Oracle `TIMESTAMP` with fractional
+  precision above 6 (for example `TIMESTAMP(9)`) is rejected during planning by default because
+  PostgreSQL rounds to microseconds; set `allow-timestamp-precision-loss=true` to opt into rounding.
 - `INTERVAL DAY TO SECOND` and `INTERVAL YEAR TO MONTH` are compared by normalized duration/period.
 - An Oracle `DATE` mapped to a PostgreSQL `date` is loaded and compared at date precision. Oracle
   `DATE` also carries a time component, so map it to `timestamp` (for example with a column
@@ -104,6 +110,14 @@ load:
 - `LONG` and `LONG RAW`: Oracle's legacy types cannot be used in aggregate expressions, so the
   built-in statistics validation cannot query them. Expose them as `CLOB`/`BLOB` through a view or
   use a custom reader and validator.
+- Unknown Oracle types (for example `ANYDATA`, `URITYPE`, `UROWID` or user-defined types) are
+  rejected by a strict source-type allow-list instead of being silently stringified.
+
+Planning also rejects lossy type mappings unless `allow-lossy-type-mapping=true` is set explicitly:
+narrowing `NUMBER` precision/scale, fractional numbers into integer columns, narrowing
+`VARCHAR2`/`CHAR` lengths, `BINARY_DOUBLE`/Oracle `FLOAT` into `real`, and `timestamp` ↔
+`timestamptz` conversions that drop timezone information. Oracle `DATE`/`TIMESTAMP` into PostgreSQL
+`date` is allowed with a warning because time of day is truncated.
 
 PostgreSQL target notes:
 
@@ -114,13 +128,16 @@ PostgreSQL target notes:
   and `bit` as `Types.BIT`, and the built-in validation cannot distinguish them without the type
   name. Map such columns to `boolean`, `text` or a numeric type, or provide custom planner and
   validators.
-- PostgreSQL generated target columns (`GENERATED ALWAYS AS ... STORED`) are excluded from migration
-  metadata: PostgreSQL computes them, and `COPY` cannot write them. A same-named source column is
-  skipped; validation also ignores the generated target column.
-- A `json`/`jsonb` target column is compared textually by checksum validation. PostgreSQL `jsonb`
-  canonicalizes whitespace and key order, so a valid load can still report a checksum mismatch; the
-  planner logs a warning when this applies. Aggregate validation only checks non-null counts for JSON
-  columns.
+- PostgreSQL generated target columns (`GENERATED ALWAYS AS ... STORED`) are never written by
+  `COPY`. A same-named source column is kept in the plan as validation-only and compared after load;
+  a mismatch fails validation. A generated target column with no source counterpart is logged as a
+  warning because PostgreSQL computes it and there is nothing to compare it with.
+- A `json`/`jsonb` target column is compared canonically by checksum validation: whitespace, object
+  key order and number formatting are normalized before hashing, so `jsonb` canonicalization no
+  longer causes false mismatches. Aggregate validation checks row/non-null counts for JSON columns.
+- Target-only columns are allowed only when nullable, defaulted or identity columns. They are logged
+  as warnings because they will be filled with NULL/default/identity values; set
+  `fail-on-unmapped-target-column=true` to make such columns a planning error.
 
 ## Quick start
 
@@ -301,6 +318,7 @@ All properties are under `barge.migration`.
 | `chunk-size` | `5000` | Rows per read/write chunk |
 | `max-lob-page-bytes` | `67108864` | Approximate memory budget for one materialized parallel range page; `0` disables the guard |
 | `parallelism` | `1` | Worker threads for async jobs |
+| `table-parallelism` | `1` | Independent tables at the same foreign-key level loaded concurrently |
 | `shutdown-timeout-seconds` | `30` | How long shutdown and range-worker cleanup after a failure wait |
 | `range-load-timeout-seconds` | `0` | Maximum wait for all ranges of one table; `0` means no limit |
 | `fetch-size` | `1000` | Oracle JDBC fetch size |
@@ -313,12 +331,19 @@ All properties are under `barge.migration`.
 | `failure-sql` | none | Best-effort compensation script when the job fails after pre-load SQL |
 | `truncate-before-load` | `false` | Truncate target tables before an initial load |
 | `resume-enabled` | `false` | Continue from `MAX(primary key)` |
+| `reload-non-resumable-tables` | `false` | With resume, truncate and reload non-empty tables that have no single numeric primary key |
 | `range-parallelism` | `1` | Parallel key ranges per table; `1` keeps a single stream |
 | `validate-after-load` | `true` | Compare source and target aggregates |
 | `validate-checksums` | `true` | Compare full-table SHA-256 multiset checksums (full scan of both sides) |
 | `validate-distinct-counts` | `true` | Include `COUNT(DISTINCT column)` in aggregate validation |
 | `validate-sequences` | `true` | Verify identity/sequence `last_value >= MAX(column)` |
 | `fail-on-validation-mismatch` | `true` | Fail the job when validation differs |
+| `fail-on-missing-target-table` | `true` | Fail planning when an eligible source table has no target table |
+| `fail-on-missing-target-column` | `true` | Fail planning when a source column has no target column |
+| `fail-on-unmapped-target-column` | `false` | Fail planning when a target-only column would be filled with NULL/default/identity |
+| `fail-on-empty-plan` | `true` | Fail a job that selects no tables |
+| `allow-timestamp-precision-loss` | `false` | Allow Oracle `TIMESTAMP(>6)` rounding to PostgreSQL microseconds |
+| `allow-lossy-type-mapping` | `false` | Allow narrowing/lossy source→target type mappings detected by planning |
 | `analyze-after-load` | `true` | Run `ANALYZE` on every loaded table |
 | `vacuum-after-load` | `false` | Run `VACUUM (ANALYZE)` after the validation phase |
 | `source.url` | none | **Required.** Oracle JDBC URL |
@@ -333,7 +358,7 @@ All properties are under `barge.migration`.
 | `source-guard.require-idle` | `true` | Fail when the source schema has active user sessions |
 | `source-guard.capture-scn` | `true` | Capture and log the Oracle SCN |
 | `source-guard.require-scn` | `false` | Fail when the SCN cannot be read; `false` logs a warning and continues |
-| `source-guard.fail-on-scn-change` | `false` | Fail when the SCN changed during the load |
+| `source-guard.fail-on-scn-change` | `true` | Fail when the SCN changed during the load or validation |
 | `target.datasource-bean-name` | none | Reuse a specific `DataSource` bean |
 | `target.url` | none | Create a dedicated target DataSource |
 | `target.username` / `password` | none | Used with `target.url` |
@@ -371,21 +396,21 @@ GRANT SELECT ON SYS.V_$DATABASE TO <oracle_user>;
 GRANT SELECT_CATALOG_ROLE TO <oracle_user>;
 ```
 
-SCN changes are logged but do not fail the job by default, because unrelated database activity also
-moves the SCN. Set `source-guard.fail-on-scn-change=true` to make a change fatal, or disable the
-guard with `source-guard.enabled=false` when the grants cannot be provided.
+SCN changes fail the job by default (`source-guard.fail-on-scn-change=true`). The SCN is checked
+after the load and again after validation, and the captured value is stored in the audit table
+(`migration_job.source_scn`). Disable the guard with `source-guard.enabled=false` only when reading
+an immutable snapshot where the required grants cannot be provided.
 
 The idle check is scoped to the configured source schema. A session connected to another schema can
-still write to the same tables; the SCN check is the only global signal, and it is non-fatal by
-default. For a strict initial load, set `source-guard.fail-on-scn-change=true` and make sure the
-source schema is the only writer. The starter logs a one-time warning when these two settings are
-combined in the loose configuration.
+still write to the same tables; the SCN check is the global signal and is fatal by default. Make
+sure the source schema is the only writer or migrate from a frozen snapshot.
 
 The guard is a safety check, not a replacement for a real downtime window. It queries `V$SESSION`
 on the current instance, so an `INACTIVE` session with an open transaction and sessions on other RAC
 instances are not detected. The SCN is captured for comparison only; the reader does not perform a
-flashback/`AS OF SCN` consistent read. Stop all source writers (or use `fail-on-scn-change=true` with
-a strict runbook) before relying on the result.
+flashback/`AS OF SCN` consistent read. Stop all source writers before relying on the result. For a
+downtime contract, take one consistent point-in-time snapshot of the whole database/PDB rather than
+separate per-table exports.
 
 When capturing the SCN, the guard first calls `DBMS_FLASHBACK.GET_SYSTEM_CHANGE_NUMBER`, then falls
 back to `SELECT CURRENT_SCN FROM V$DATABASE`. If both fail and `source-guard.require-scn=false` (the
@@ -461,10 +486,15 @@ barge:
 - Tables absent from `table-mapping` are loaded into a target table with the same lower-case name.
 - `include-tables` and `exclude-tables` always match the **source** name.
 - A target column absent from source is allowed only when it is nullable, has a default, or is an
-  identity column.
-- A source column absent from target is ignored. The exception is an integer source primary key:
-  it needs a target column, directly or through `column-mapping`, otherwise the job fails so that
-  keyset pagination and target references are not silently broken.
+  identity column. Each such column is logged as a warning; set
+  `fail-on-unmapped-target-column=true` to fail instead.
+- A source column absent from target fails planning by default (`fail-on-missing-target-column=true`)
+  so data cannot be dropped silently. Set it to `false` only when dropping columns is intentional;
+  each skipped column is then logged as a warning. An integer source primary key still fails with a
+  dedicated message so keyset pagination and target references are never broken silently.
+- An eligible source table absent from target fails planning by default
+  (`fail-on-missing-target-table=true`); use `exclude-tables` for intentionally excluded tables.
+  Unknown `include-tables` names also fail planning.
 - The job also fails when a mapping points to a missing target table or column, when a column
   mapping references a source column that does not exist, when two source columns map to one target
   column, or when two source tables map to the same target table.
@@ -476,7 +506,21 @@ barge:
   and the whitelist keeps that path injection-safe. Map such objects to a valid unquoted name
   instead.
 
-## Parallel range loading
+## Parallel loading
+
+Independent tables at the same foreign-key dependency level can be loaded concurrently with
+`table-parallelism` (default `1`, sequential). Tables that reference each other are still loaded
+level by level, parents before children:
+
+```yaml
+barge:
+  migration:
+    table-parallelism: 4
+```
+
+`table-parallelism * range-parallelism` must fit into `source.max-pool-size`, and
+`table-parallelism * range-parallelism + 1` must fit into `target.max-pool-size` when a dedicated
+`target.url` is configured (the `+1` is the advisory-lock connection).
 
 `range-parallelism` splits the numeric primary-key space of one table into independent ranges and
 loads them concurrently:
@@ -499,13 +543,13 @@ pool: empty ranges cost one indexed page query, while a count is pure overhead o
 heavily skewed key distribution can still make parallelism uneven; use a custom reader or
 `range-parallelism: 1` for such tables.
 
-With a dedicated `target.url`, `range-parallelism` must fit into `source.max-pool-size` (one source
-connection per range), while `range-parallelism + 1` must fit into `target.max-pool-size` (the extra
-connection is held by the advisory lock); configuration validation fails otherwise. When the target
-DataSource is shared, these pool checks are skipped; the starter logs a warning that the advisory lock
-holds one connection and the shared pool must provide at least `range-parallelism + 1` connections,
-plus a spare for audit and validation. Progress and audit updates are throttled to about one write per
-second, so reported progress and ETA are approximate.
+With a dedicated `target.url`, `table-parallelism * range-parallelism` must fit into
+`source.max-pool-size`, while `table-parallelism * range-parallelism + 1` must fit into
+`target.max-pool-size` (the extra connection is held by the advisory lock); configuration validation
+fails otherwise. When the target DataSource is shared, these pool checks are skipped; the starter logs
+a warning that the advisory lock holds one connection and the shared pool must provide enough
+connections for all workers plus a spare for audit and validation. Progress and audit updates are
+throttled to about one write per second, so reported progress and ETA are approximate.
 
 Parallel ranges materialize each page in memory before the source connection is released. Large LOBs
 can therefore multiply memory by `range-parallelism` and `chunk-size`. `max-lob-page-bytes` (default
@@ -563,12 +607,20 @@ actionable message instead of overflowing; set the sequence manually in that cas
   `validate-distinct-counts=false`; the remaining row/non-null/sum/min/max checks stay enabled.
 - Source and target validation scans run sequentially, source first. The starter does not parallelize
   them, to avoid doubling the load on both databases.
-- `json`/`jsonb` values are compared textually by checksum validation; see the target notes above.
+- `json`/`jsonb` values are compared canonically by checksum validation (whitespace, object key
+  order and number formatting are normalized); aggregate validation checks row/non-null counts.
+- Read-only generated target columns that have a matching source column are validated after load;
+  a computed-value mismatch fails validation.
+- `runner.plan()` / `runner.plan(table)` builds the same planning result without reading rows or
+  writing the target. Run it before the downtime window to surface coverage and type errors early.
+- A job with no selected tables fails by default (`fail-on-empty-plan=true`); the previous warning-
+  only behavior is available with `fail-on-empty-plan=false`.
 - `runAsync` submits to a bounded queue (100 jobs). When it is full, the call fails with a
   `MigrationConflictException` and the rejected attempt is recorded in the audit table.
 - Identity/sequence values are moved past `MAX(id)` after the load and verified by default.
 - `resume-enabled=true` continues from `MAX(primary key)`; tables without a single numeric primary
-  key must be empty. Resume assumes the target already contains a contiguous prefix of the key
+  key must be empty, or use `reload-non-resumable-tables=true` to truncate and reload only those
+  tables on a retry. Resume assumes the target already contains a contiguous prefix of the key
   range: a gap below `MAX(primary key)` is not detected unless checksum validation is enabled.
 - Keyset pagination needs a numeric primary key that fits in 64 bits. For `NUMBER` keys with
   precision above 18, the planner checks the actual `MIN`/`MAX`; the table is accepted when every
@@ -577,6 +629,13 @@ actionable message instead of overflowing; set the sequence manually in that cas
 - `post-load-sql` is not executed when the load fails. `vacuum-after-load` runs after the validation
   phase and also runs when `validate-after-load=false`; a validation mismatch that is configured as
   fatal stops the job before vacuum.
+- One-shot mode exits `0` only when the job status is `SUCCEEDED` and validation passed
+  (`report.validated() == true`). A non-fatal validation mismatch (`fail-on-validation-mismatch=false`)
+  or disabled validation exits `1`; the audit table stores `validated` and `source_scn` for sign-off.
+- Built-in validation compares source and target values; it does not know financial business
+  invariants. Add a `MigrationValidator` bean (compose it with
+  `CompositeMigrationValidator` if the built-ins must stay) for checks such as debit=credit, balance
+  reconstruction, orphan rows or account-level reconciliations.
 
 ## Deployment recipes
 
@@ -660,10 +719,10 @@ withEnv(['SOURCE_URL=...', 'SOURCE_SCHEMA=APP']) {
 }
 ```
 
-The JVM exits `0` only when the migration status is `SUCCEEDED`; a fatal validation mismatch, a lock
-conflict or a failed SQL script exits `1`. Non-fatal validation mismatches
-(`fail-on-validation-mismatch=false`) still exit `0`; the warning is in the logs and in
-`report.validated`.
+The JVM exits `0` only when the migration status is `SUCCEEDED` and validation passed; a fatal
+validation mismatch, a non-fatal mismatch (`fail-on-validation-mismatch=false`), disabled validation,
+a lock conflict or a failed SQL script exits `1`. Validation details remain in `report.validated`
+and the audit table's `validated` column.
 
 ### HTTP endpoint (single instance)
 
@@ -758,7 +817,10 @@ Replaceable types: `MetadataProvider`, `RowReader`, `TargetWriter`, `TablePlanne
 
 `OracleToPostgresTypeMapper` is a standalone helper for generating DDL from Oracle metadata. It is
 not consulted by the data pipeline, because target tables must already exist; overriding that bean
-does not change a migration.
+does not change a migration. Unconstrained Oracle `NUMBER` (unknown scale `-127`) maps to unbounded
+`numeric`, Oracle `FLOAT`/`REAL`/`DOUBLE PRECISION` map to `numeric` to avoid precision loss,
+`BINARY_FLOAT`/`BINARY_DOUBLE` map to `real`/`double precision`, and Oracle `DATE` maps to
+`timestamp` so its time component is preserved.
 
 ## Audit table
 
@@ -775,6 +837,8 @@ CREATE TABLE IF NOT EXISTS migration_job (
   tables_completed INTEGER NOT NULL DEFAULT 0,
   rows_loaded BIGINT NOT NULL DEFAULT 0,
   error_message TEXT,
+  validated BOOLEAN,
+  source_scn BIGINT,
   started_at TIMESTAMP WITH TIME ZONE NOT NULL,
   finished_at TIMESTAMP WITH TIME ZONE,
   updated_at TIMESTAMP WITH TIME ZONE NOT NULL
@@ -782,9 +846,11 @@ CREATE TABLE IF NOT EXISTS migration_job (
 ```
 
 The table name is configurable with `barge.migration.audit.table-name` (default `migration_job`);
-the schema-version table is `<table-name>_schema`. Startup applies idempotent
-`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` upgrades, so an audit table created by an older version
-remains usable. With `audit.recover-stale-jobs=true` (default), startup marks `RUNNING` rows whose
+the schema-version table is `<table-name>_schema` (current schema version 2). Startup applies
+idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` upgrades, so an audit table created by an older
+version remains usable. `validated` records whether post-load validation passed and `source_scn`
+records the Oracle SCN captured at job start. Audit `error_message` redacts PostgreSQL COPY values
+and is truncated to 4000 characters. With `audit.recover-stale-jobs=true` (default), startup marks `RUNNING` rows whose
 `updated_at` is older than `audit.stale-after` (default 24 hours) as `FAILED`, so a crashed process
 does not leave a permanently active-looking job. A version newer than the starter supports fails with a clear error instead of writing
 into an unknown schema. When `bootstrap.enabled=false`, create both tables (using the DDL above with
@@ -821,8 +887,10 @@ From this repository (Docker required):
 
 The integration suite exercises real Oracle/PostgreSQL behavior: the type matrix including
 `CHAR`, `RAW`, `CLOB`/`BLOB`, `TIMESTAMP WITH TIME ZONE` and intervals, parallel range loading with
-LOBs, chunking, COPY, aggregate validation, full checksums, resume, identity restart and
-audit-schema upgrades.
+LOBs, chunking, COPY, aggregate validation, full checksums, JSON canonicalization, generated-column
+validation, resume, identity restart, parallel table loading and audit-schema upgrades. The CI images
+are Oracle Database Free 23 and PostgreSQL 17; verify the configured ojdbc driver against your own
+Oracle 11g/12c/19c version before the migration window.
 
 ## Versioning and compatibility
 

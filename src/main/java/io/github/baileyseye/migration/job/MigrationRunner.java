@@ -6,6 +6,7 @@ import io.github.baileyseye.migration.core.exception.MigrationConflictException;
 import io.github.baileyseye.migration.core.exception.MigrationJobNotFoundException;
 import io.github.baileyseye.migration.core.model.JobStatus;
 import io.github.baileyseye.migration.core.model.MigrationReport;
+import io.github.baileyseye.migration.core.model.TablePlan;
 import io.github.baileyseye.migration.metrics.MigrationMetrics;
 import java.time.Duration;
 import java.util.Comparator;
@@ -53,6 +54,19 @@ public class MigrationRunner {
     this.auditRepository = auditRepository;
     this.jobExecutor = jobExecutor;
     this.metrics = metrics;
+  }
+
+  /**
+   * Builds the migration plan for all eligible tables without reading rows or writing to the
+   * target. Use it as a pre-window dry run for coverage and type validation.
+   */
+  public List<TablePlan> plan() {
+    return engine.plan(null);
+  }
+
+  /** Builds the migration plan for one table without reading rows or writing to the target. */
+  public List<TablePlan> plan(String table) {
+    return engine.plan(requireTable(table));
   }
 
   /** Runs a migration for all eligible tables and waits for completion. */

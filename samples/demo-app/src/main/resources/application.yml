@@ -43,7 +43,7 @@ barge:
       enabled: true
       require-idle: true
       capture-scn: true
-      fail-on-scn-change: false
+      fail-on-scn-change: true
 
     retry:
       max-attempts: 3

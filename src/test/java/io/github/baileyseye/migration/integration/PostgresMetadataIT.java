@@ -42,6 +42,8 @@ class PostgresMetadataIT {
     assertThat(writer.listColumns("a_b")).extracting(ColumnMetadata::name)
       .containsExactlyInAnyOrder("id", "only_ab");
     assertThat(writer.listColumns("gen_target")).extracting(ColumnMetadata::name)
-      .containsExactly("id");
+      .containsExactly("id", "doubled");
+    assertThat(writer.listColumns("gen_target")).extracting(ColumnMetadata::generated)
+      .containsExactly(false, true);
   }
 }

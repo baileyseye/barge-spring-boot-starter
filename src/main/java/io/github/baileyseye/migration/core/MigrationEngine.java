@@ -24,6 +24,12 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -79,6 +85,14 @@ public class MigrationEngine {
     this.rangeTableLoader = rangeTableLoader;
   }
 
+  /**
+   * Builds the migration plan without acquiring the lock, reading rows or writing to the target.
+   * Intended for a pre-window dry run that surfaces coverage and type problems early.
+   */
+  public List<TablePlan> plan(String requestedTable) {
+    return planner.buildPlans(requestedTable);
+  }
+
   public MigrationReport migrate(
     String jobId,
     String requestedTable,
@@ -95,20 +109,37 @@ public class MigrationEngine {
       verifyLock(lock);
       state.checkCancelled();
       OracleSourceGuard.Snapshot snapshot = sourceGuard.capture();
+      auditRepository.recordSourceScn(jobId, snapshot.scn());
       state.phase("PLANNING");
-      List<TablePlan> plans = planner.buildPlans(requestedTable);
+      List<List<TablePlan>> batches;
+      List<TablePlan> plans;
+
+      if (properties.getTableParallelism() > 1) {
+        batches = planner.buildPlanBatches(requestedTable);
+        plans = batches.stream().flatMap(List::stream).toList();
+      } else {
+        plans = planner.buildPlans(requestedTable);
+        batches = plans.isEmpty() ? List.of() : List.of(plans);
+      }
+
       state.tablesTotal(plans.size());
 
       if (plans.isEmpty()) {
-        log.warn("Migration job {} has no tables to load; check include-tables, exclude-tables, "
-          + "table-mapping and the target schema", jobId);
+        String message = "Migration job " + jobId + " has no tables to load; check "
+          + "include-tables, exclude-tables, table-mapping and the target schema";
+
+        if (properties.isFailOnEmptyPlan()) {
+          throw new MigrationConfigurationException(message);
+        }
+
+        log.warn(message);
 
         return new MigrationReport(jobId, mode, "SUCCEEDED", startedAt, Instant.now(), 0,
           false, List.of(), null);
       }
 
       state.phase("PREPARE_TARGET");
-      validateTargetState(plans);
+      List<String> tablesToReload = validateTargetState(plans);
 
       state.checkCancelled();
       state.phase("PRE_LOAD_SQL");
@@ -120,26 +151,19 @@ public class MigrationEngine {
       if (properties.isTruncateBeforeLoad()) {
         state.phase("TRUNCATE_TARGET");
         truncateTarget(plans);
+      } else if (!tablesToReload.isEmpty()) {
+        state.phase("TRUNCATE_TARGET");
+        log.warn("Truncating non-resumable target table(s) before reload: {}", tablesToReload);
+        targetWriter.truncate(tablesToReload);
       }
 
       AtomicLong totalRows = new AtomicLong();
       List<TableReport> tableReports = new ArrayList<>(plans.size());
 
-      for (TablePlan plan : plans) {
-        verifyLock(lock);
+      for (List<TablePlan> batch : batches) {
         state.checkCancelled();
         state.phase("LOADING");
-        tableReports.add(loadTable(jobId, plan, state, totalRows, lock));
-        targetWriter.restartSequences(plan.targetTable());
-
-        if (properties.isAnalyzeAfterLoad()) {
-          targetWriter.analyze(plan.targetTable());
-        }
-
-        state.tableCompleted();
-        auditRepository.updateProgress(jobId, plan.targetTable(),
-          state.getTablesTotal() == null ? 0 : state.getTablesTotal(),
-          state.getTablesCompleted(), totalRows.get());
+        tableReports.addAll(loadBatch(jobId, batch, state, totalRows, lock));
       }
 
       sourceGuard.verify(snapshot);
@@ -150,6 +174,7 @@ public class MigrationEngine {
       verifyLock(lock);
 
       boolean validated = validate(plans, state);
+      sourceGuard.verify(snapshot);
       vacuum(plans, state);
       MigrationReport report = new MigrationReport(
         jobId, mode, "SUCCEEDED", startedAt, Instant.now(), totalRows.get(), validated,
@@ -206,6 +231,117 @@ public class MigrationEngine {
 
   private boolean hasText(String value) {
     return value != null && !value.isBlank();
+  }
+
+  private List<TableReport> loadBatch(
+    String jobId,
+    List<TablePlan> batch,
+    MigrationJobState state,
+    AtomicLong totalRows,
+    TargetWriter.AdvisoryLock lock) {
+    if (batch.isEmpty()) {
+      return List.of();
+    }
+
+    if (properties.getTableParallelism() <= 1 || batch.size() == 1) {
+      List<TableReport> reports = new ArrayList<>(batch.size());
+
+      for (TablePlan plan : batch) {
+        reports.add(loadAndFinalizeTable(jobId, plan, state, totalRows, lock));
+      }
+
+      return reports;
+    }
+
+    int workers = Math.min(properties.getTableParallelism(), batch.size());
+    AtomicInteger threadCounter = new AtomicInteger();
+    ThreadFactory threadFactory = runnable -> {
+      Thread thread = new Thread(runnable,
+        "barge-table-" + threadCounter.incrementAndGet());
+      thread.setDaemon(true);
+
+      return thread;
+    };
+    ExecutorService executor = Executors.newFixedThreadPool(workers, threadFactory);
+    List<Future<TableReport>> futures = new ArrayList<>(batch.size());
+
+    try {
+      for (TablePlan plan : batch) {
+        futures.add(executor.submit(
+          () -> loadAndFinalizeTable(jobId, plan, state, totalRows, lock)));
+      }
+
+      List<TableReport> reports = new ArrayList<>(batch.size());
+
+      for (Future<TableReport> future : futures) {
+        reports.add(future.get());
+      }
+
+      return reports;
+    } catch (ExecutionException exception) {
+      futures.forEach(future -> future.cancel(true));
+      Throwable cause = exception.getCause();
+
+      if (cause instanceof RuntimeException runtimeException) {
+        throw runtimeException;
+      }
+
+      if (cause instanceof Error error) {
+        throw error;
+      }
+
+      throw new MigrationException("Parallel table load failed", cause);
+    } catch (InterruptedException exception) {
+      Thread.currentThread().interrupt();
+      futures.forEach(future -> future.cancel(true));
+      throw new MigrationException("Parallel table load was interrupted", exception);
+    } finally {
+      executor.shutdownNow();
+      awaitTableExecutorTermination(executor);
+    }
+  }
+
+  private TableReport loadAndFinalizeTable(
+    String jobId,
+    TablePlan plan,
+    MigrationJobState state,
+    AtomicLong totalRows,
+    TargetWriter.AdvisoryLock lock) {
+    verifyLock(lock);
+    state.checkCancelled();
+    TableReport report = loadTable(jobId, plan, state, totalRows, lock);
+    targetWriter.restartSequences(plan.targetTable());
+
+    if (properties.isAnalyzeAfterLoad()) {
+      targetWriter.analyze(plan.targetTable());
+    }
+
+    state.tableCompleted();
+    auditRepository.updateProgress(jobId, plan.targetTable(),
+      state.getTablesTotal() == null ? 0 : state.getTablesTotal(),
+      state.getTablesCompleted(), totalRows.get());
+
+    return report;
+  }
+
+  private void awaitTableExecutorTermination(ExecutorService executor) {
+    long timeout = Math.max(properties.getShutdownTimeoutSeconds(), 0);
+    boolean interrupted = Thread.interrupted();
+
+    try {
+      if (!executor.awaitTermination(timeout, TimeUnit.SECONDS)) {
+        rangeTableLoader.markShutdownTimedOut();
+        log.error("Parallel table workers did not stop within {} second(s)", timeout);
+      }
+    } catch (InterruptedException exception) {
+      interrupted = true;
+      rangeTableLoader.markShutdownTimedOut();
+      log.error("Interrupted while waiting for parallel table workers");
+    } finally {
+      if (interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    }
   }
 
   private TableReport loadTable(
@@ -333,7 +469,7 @@ public class MigrationEngine {
       state.getTablesCompleted(), overall);
   }
 
-  private void validateTargetState(List<TablePlan> plans) {
+  private List<String> validateTargetState(List<TablePlan> plans) {
     boolean truncate = properties.isTruncateBeforeLoad();
     boolean resume = properties.isResumeEnabled();
 
@@ -343,8 +479,10 @@ public class MigrationEngine {
     }
 
     if (truncate) {
-      return;
+      return List.of();
     }
+
+    List<String> reloadTables = new ArrayList<>();
 
     for (TablePlan plan : plans) {
       boolean empty = targetWriter.isEmpty(plan.targetTable());
@@ -356,10 +494,20 @@ public class MigrationEngine {
       }
 
       if (!empty && resume && !plan.keyset()) {
-        throw new MigrationConflictException("Target table '" + plan.targetTable()
-          + "' cannot be resumed because the source has no single numeric primary key");
+        if (properties.isReloadNonResumableTables()) {
+          log.warn("Target table '{}' has no single numeric primary key and cannot be resumed; "
+            + "it will be truncated and reloaded (reload-non-resumable-tables=true)",
+            plan.targetTable());
+          reloadTables.add(plan.targetTable());
+        } else {
+          throw new MigrationConflictException("Target table '" + plan.targetTable()
+            + "' cannot be resumed because the source has no single numeric primary key; "
+            + "set reload-non-resumable-tables=true to truncate and reload this table");
+        }
       }
     }
+
+    return reloadTables;
   }
 
   private void truncateTarget(List<TablePlan> plans) {

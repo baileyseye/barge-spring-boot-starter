@@ -18,7 +18,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 public class MigrationAuditRepository {
 
   private static final Logger log = LoggerFactory.getLogger(MigrationAuditRepository.class);
-  private static final int SCHEMA_VERSION = 1;
+  private static final int SCHEMA_VERSION = 2;
+  private static final int MAX_AUDIT_ERROR_LENGTH = 4_000;
+  private static final java.util.regex.Pattern COPY_VALUE = java.util.regex.Pattern.compile(
+    "(?m)(COPY\\s+[^\\n]*, line \\d+, column [^:]+: ).*$");
 
   private final JdbcTemplate jdbcTemplate;
   private final BargeMigrationProperties properties;
@@ -49,6 +52,8 @@ public class MigrationAuditRepository {
         + "tables_completed INTEGER NOT NULL DEFAULT 0,"
         + "rows_loaded BIGINT NOT NULL DEFAULT 0,"
         + "error_message TEXT,"
+        + "validated BOOLEAN,"
+        + "source_scn BIGINT,"
         + "started_at TIMESTAMP WITH TIME ZONE NOT NULL,"
         + "finished_at TIMESTAMP WITH TIME ZONE,"
         + "updated_at TIMESTAMP WITH TIME ZONE NOT NULL"
@@ -92,6 +97,8 @@ public class MigrationAuditRepository {
     addColumn(table, "tables_completed", "INTEGER NOT NULL DEFAULT 0");
     addColumn(table, "rows_loaded", "BIGINT NOT NULL DEFAULT 0");
     addColumn(table, "error_message", "TEXT");
+    addColumn(table, "validated", "BOOLEAN");
+    addColumn(table, "source_scn", "BIGINT");
     addColumn(table, "started_at", "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()");
     addColumn(table, "finished_at", "TIMESTAMP WITH TIME ZONE");
     addColumn(table, "updated_at", "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()");
@@ -183,16 +190,31 @@ public class MigrationAuditRepository {
     }
   }
 
+  /** Records the Oracle snapshot SCN captured at the beginning of the job. */
+  public void recordSourceScn(String jobId, Long scn) {
+    ensureTable();
+
+    try {
+      jdbcTemplate.update(
+        "UPDATE " + qualifiedTable() + " SET source_scn = ?, updated_at = ? WHERE job_id = ?",
+        scn, Timestamp.from(Instant.now()), jobId);
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to store the source SCN for migration job "
+        + jobId, exception);
+    }
+  }
+
   public void complete(String jobId, MigrationReport report) {
     ensureTable();
 
     try {
       jdbcTemplate.update(
         "UPDATE " + qualifiedTable()
-          + " SET status = ?, current_table = NULL, tables_completed = ?, rows_loaded = ?,"
-          + " finished_at = ?, updated_at = ? WHERE job_id = ?",
-        JobStatus.SUCCEEDED.name(), report.tables().size(), report.rowsLoaded(),
-        Timestamp.from(report.finishedAt()), Timestamp.from(Instant.now()), jobId);
+          + " SET status = ?, validated = ?, current_table = NULL, tables_completed = ?,"
+          + " rows_loaded = ?, finished_at = ?, updated_at = ? WHERE job_id = ?",
+        JobStatus.SUCCEEDED.name(), report.validated(), report.tables().size(),
+        report.rowsLoaded(), Timestamp.from(report.finishedAt()), Timestamp.from(Instant.now()),
+        jobId);
     } catch (DataAccessException exception) {
       throw new TargetAccessException("Unable to complete the migration job record " + jobId, exception);
     }
@@ -205,10 +227,25 @@ public class MigrationAuditRepository {
       jdbcTemplate.update(
         "UPDATE " + qualifiedTable()
           + " SET status = ?, error_message = ?, finished_at = ?, updated_at = ? WHERE job_id = ?",
-        JobStatus.FAILED.name(), error, Timestamp.from(Instant.now()), Timestamp.from(Instant.now()), jobId);
+        JobStatus.FAILED.name(), sanitizeError(error), Timestamp.from(Instant.now()),
+        Timestamp.from(Instant.now()), jobId);
     } catch (DataAccessException exception) {
       throw new TargetAccessException("Unable to fail the migration job record " + jobId, exception);
     }
+  }
+
+  static String sanitizeError(String error) {
+    if (error == null) {
+      return null;
+    }
+
+    String sanitized = COPY_VALUE.matcher(error).replaceAll("$1[redacted]");
+
+    if (sanitized.length() > MAX_AUDIT_ERROR_LENGTH) {
+      return sanitized.substring(0, MAX_AUDIT_ERROR_LENGTH) + "... [truncated]";
+    }
+
+    return sanitized;
   }
 
   public void cancel(String jobId) {
@@ -239,6 +276,8 @@ public class MigrationAuditRepository {
         resultSet.getInt("tables_completed"),
         resultSet.getLong("rows_loaded"),
         resultSet.getString("error_message"),
+        resultSet.getObject("validated", Boolean.class),
+        resultSet.getObject("source_scn", Long.class),
         instant(resultSet.getTimestamp("started_at")),
         instant(resultSet.getTimestamp("finished_at"))),
       jobId);
@@ -261,6 +300,8 @@ public class MigrationAuditRepository {
         resultSet.getInt("tables_completed"),
         resultSet.getLong("rows_loaded"),
         resultSet.getString("error_message"),
+        resultSet.getObject("validated", Boolean.class),
+        resultSet.getObject("source_scn", Long.class),
         instant(resultSet.getTimestamp("started_at")),
         instant(resultSet.getTimestamp("finished_at"))),
       Math.max(limit, 1));
@@ -328,6 +369,8 @@ public class MigrationAuditRepository {
     int tablesCompleted,
     long rowsLoaded,
     String error,
+    Boolean validated,
+    Long sourceScn,
     Instant startedAt,
     Instant finishedAt) {
   }

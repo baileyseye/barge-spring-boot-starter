@@ -13,10 +13,21 @@ public record TablePlan(
   String targetTable,
   List<ColumnPlan> columns,
   String sourceKeyColumn,
-  String targetKeyColumn) {
+  String targetKeyColumn,
+  List<ColumnPlan> validationOnlyColumns) {
 
   public TablePlan {
     columns = List.copyOf(columns);
+    validationOnlyColumns = List.copyOf(validationOnlyColumns);
+  }
+
+  public TablePlan(
+    String sourceTable,
+    String targetTable,
+    List<ColumnPlan> columns,
+    String sourceKeyColumn,
+    String targetKeyColumn) {
+    this(sourceTable, targetTable, columns, sourceKeyColumn, targetKeyColumn, List.of());
   }
 
   public boolean keyset() {
@@ -29,5 +40,10 @@ public record TablePlan(
 
   public List<String> targetColumns() {
     return columns.stream().map(ColumnPlan::targetColumn).toList();
+  }
+
+  /** All columns checked after load: written columns plus read-only generated target columns. */
+  public List<ColumnPlan> validationColumns() {
+    return java.util.stream.Stream.concat(columns.stream(), validationOnlyColumns.stream()).toList();
   }
 }

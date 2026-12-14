@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.baileyseye.migration.config.BargeMigrationProperties;
 import io.github.baileyseye.migration.core.exception.TargetAccessException;
+import io.github.baileyseye.migration.core.model.MigrationReport;
 import io.github.baileyseye.migration.job.MigrationAuditRepository;
+import java.util.List;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -61,8 +63,27 @@ class AuditSchemaMigrationIT {
     new MigrationAuditRepository(jdbcTemplate, properties).ensureTable();
 
     assertThat(columnExists(dataSource, "migration_job", "error_message")).isTrue();
+    assertThat(columnExists(dataSource, "migration_job", "validated")).isTrue();
+    assertThat(columnExists(dataSource, "migration_job", "source_scn")).isTrue();
     assertThat(jdbcTemplate.queryForObject(
-      "SELECT version FROM migration_job_schema WHERE id = 1", Integer.class)).isEqualTo(1);
+      "SELECT version FROM migration_job_schema WHERE id = 1", Integer.class)).isEqualTo(2);
+  }
+
+  @Test
+  void persistsValidationOutcomeAndSourceScn() {
+    JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource());
+    MigrationAuditRepository repository = new MigrationAuditRepository(jdbcTemplate, properties());
+    repository.ensureTable();
+    repository.create("job-1", "initial-load", null);
+    repository.recordSourceScn("job-1", 123456789L);
+    repository.complete("job-1", new MigrationReport(
+      "job-1", "initial-load", "SUCCEEDED", Instant.now(), Instant.now(), 10, true,
+      List.of(), null));
+
+    MigrationAuditRepository.AuditRecord record = repository.find("job-1").orElseThrow();
+
+    assertThat(record.validated()).isTrue();
+    assertThat(record.sourceScn()).isEqualTo(123456789L);
   }
 
   @Test

@@ -6,6 +6,53 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Strict planning coverage: eligible source tables without a target table and source columns without a
+  target column fail by default instead of being skipped silently (`fail-on-missing-target-table`,
+  `fail-on-missing-target-column`); unknown `include-tables` names fail; target-only columns are
+  logged and can be made fatal with `fail-on-unmapped-target-column`.
+- An empty migration plan now fails by default (`fail-on-empty-plan=true`) instead of succeeding with
+  zero tables.
+- Oracle source columns use a strict type allow-list: unknown `OTHER`/user-defined types such as
+  `ANYDATA` are rejected during planning instead of being stringified by the generic reader.
+- `OracleToPostgresTypeMapper`: unconstrained Oracle `NUMBER` (unknown scale `-127`) maps to unbounded
+  `numeric` instead of invalid/catastrophic `numeric(38,-127)`; Oracle `FLOAT`/`REAL`/`DOUBLE PRECISION`
+  map to `numeric` instead of `real`; Oracle `DATE` maps to `timestamp`.
+- Planning rejects narrowing numeric/character mappings, fractional-to-integer, `BINARY_DOUBLE`/
+  Oracle `FLOAT` to `real`, timestamp/timezone lossy mappings, and `TIMESTAMP(>6)` precision loss
+  unless `allow-lossy-type-mapping` / `allow-timestamp-precision-loss` is set explicitly.
+- Generated target columns are validated against matching source columns (mismatch fails validation);
+  generated columns without a source counterpart are warned about.
+- Checksum validation compares `json`/`jsonb` targets canonically (whitespace, key order and number
+  formatting normalized) instead of textually.
+- `CHAR` trailing-space comparison is only normalized when the target column is `char`/`nchar`;
+  `CHAR -> text` is compared strictly and padding differences are no longer masked.
+- Source guard SCN changes fail by default (`source-guard.fail-on-scn-change=true`), and the guard is
+  verified again after validation.
+- One-shot mode exits `0` only when status is `SUCCEEDED` and `report.validated()` is true.
+- Audit errors redact PostgreSQL COPY values and are truncated to 4000 characters.
+
+### Added
+
+- Audit schema version 2: `validated` and `source_scn` columns (with idempotent upgrade of older
+  audit tables); `JobSnapshot` exposes both fields.
+- `MigrationRunner.plan()` / `plan(table)` for a read-only pre-window dry run of planning checks.
+- `table-parallelism` for concurrent loading of independent tables at the same foreign-key level;
+  pool-size validation accounts for `table-parallelism * range-parallelism + 1`.
+- `reload-non-resumable-tables` to truncate and reload only non-empty tables without a single numeric
+  primary key when `resume-enabled=true` is used for retry.
+- Unit/integration coverage for JSON canonicalization, generated-column validation, strict planning,
+  type mappings, parallel table loading and audit schema v2.
+
+### Changed
+
+- Public records gained compatible components: `ColumnMetadata.generated`,
+  `TablePlan.validationOnlyColumns` (with the old constructors retained) and
+  `JobSnapshot.validated`/`sourceScn` (old constructor retained).
+- `source-guard.fail-on-scn-change` now defaults to `true`; `table-parallelism` and
+  `reload-non-resumable-tables` default to sequential/disabled.
+
 ## [0.5.0] - 2026-12-12
 
 Prepared in the repository; not published to Maven Central yet.

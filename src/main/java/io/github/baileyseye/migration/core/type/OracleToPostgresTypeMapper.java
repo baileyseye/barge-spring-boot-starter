@@ -35,6 +35,23 @@ public class OracleToPostgresTypeMapper {
       return "interval";
     }
 
+    if (oracleType.equals("DATE")) {
+      return "timestamp";
+    }
+
+    if (oracleType.contains("BINARY_FLOAT")) {
+      return "real";
+    }
+
+    if (oracleType.contains("BINARY_DOUBLE")) {
+      return "double precision";
+    }
+
+    if (oracleType.equals("FLOAT") || oracleType.startsWith("FLOAT(")
+      || oracleType.equals("REAL") || oracleType.equals("DOUBLE PRECISION")) {
+      return "numeric";
+    }
+
     return switch (jdbcType) {
       case Types.NUMERIC, Types.DECIMAL -> mapNumber(size, scale);
       case Types.TINYINT, Types.SMALLINT -> "smallint";
@@ -60,6 +77,10 @@ public class OracleToPostgresTypeMapper {
   }
 
   private String mapNumber(int precision, int scale) {
+    if (scale == -127 || (precision <= 0 && scale < 0)) {
+      return "numeric";
+    }
+
     if (scale < 0) {
       return "numeric(" + positive(precision, 38) + "," + scale + ")";
     }
