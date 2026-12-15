@@ -17,10 +17,11 @@ jobs:
           CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
         run: |
           ID="${{ inputs.deployment }}"
-          for URL in \
-            "https://central.sonatype.com/api/v1/publisher/status?id=${ID}" \
-            "https://central.sonatype.com/api/v1/publisher/status/${ID}" \
-            "https://central.sonatype.com/api/v1/publisher/deployment/${ID}"; do
-            echo "URL: $URL"
-            curl -sS -w "\nHTTP %{http_code}\n" -H "Authorization: Bearer ${CENTRAL_TOKEN}" "$URL" || true
-          done
+          echo "Status for ${ID}:"
+          curl -sS -X POST -w "\nHTTP %{http_code}\n" \
+            -H "Authorization: Bearer ${CENTRAL_TOKEN}" \
+            "https://central.sonatype.com/api/v1/publisher/status?id=${ID}" || true
+          echo "Recent deployments:"
+          curl -sS -X GET -w "\nHTTP %{http_code}\n" \
+            -H "Authorization: Bearer ${CENTRAL_TOKEN}" \
+            "https://central.sonatype.com/api/v1/publisher/deployments?namespace=io.github.baileyseye&size=10" || true
