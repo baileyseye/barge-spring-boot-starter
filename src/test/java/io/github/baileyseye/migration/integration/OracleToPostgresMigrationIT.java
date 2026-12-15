@@ -29,11 +29,11 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class OracleToPostgresMigrationIT {
 
   @Container
-  static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim")
+  static final OracleContainer ORACLE = new OracleContainer(TestImages.ORACLE)
     .withStartupTimeout(Duration.ofMinutes(5));
 
   @Container
-  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
+  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(TestImages.POSTGRES);
 
   @BeforeAll
   static void prepareSchemas() throws Exception {

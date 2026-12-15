@@ -22,7 +22,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class SequenceRestartIT {
 
   @Container
-  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
+  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(TestImages.POSTGRES);
 
   private JdbcTemplate jdbcTemplate;
   private PostgresTargetWriter writer;

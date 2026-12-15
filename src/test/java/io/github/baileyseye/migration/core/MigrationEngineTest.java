@@ -450,6 +450,86 @@ class MigrationEngineTest {
   }
 
   @Test
+  void touchesTheAuditHeartbeatWhileAChunkIsStillRunning() throws Exception {
+    properties.getAudit().setHeartbeatInterval(java.time.Duration.ofMillis(5));
+    java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.CountDownLatch touched = new java.util.concurrent.CountDownLatch(1);
+    doAnswer(invocation -> {
+      entered.countDown();
+      release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+
+      return null;
+    }).when(rowReader).forEachChunk(anyString(), anyList(), any(), any(), anyInt(), any());
+    doAnswer(invocation -> {
+      touched.countDown();
+
+      return null;
+    }).when(auditRepository).touch("job-heart");
+
+    java.util.concurrent.atomic.AtomicReference<Throwable> failure =
+      new java.util.concurrent.atomic.AtomicReference<>();
+    Thread worker = new Thread(() -> {
+      try {
+        engine.migrate("job-heart", null, state);
+      } catch (Throwable throwable) {
+        failure.set(throwable);
+      }
+    }, "heartbeat-test");
+    worker.start();
+
+    try {
+      assertThat(entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+      assertThat(touched.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+    } finally {
+      release.countDown();
+      worker.join(5_000);
+    }
+
+    assertThat(failure.get()).isNull();
+  }
+
+  @Test
+  void propagatesAFailureFromOneParallelTableWorker() {
+    properties.setTableParallelism(2);
+    TablePlan secondPlan = new TablePlan(
+      "src2", "app_orders", List.of(new ColumnPlan("ID", "id", "BIGINT")), null, null);
+    when(planner.buildPlanBatches(any())).thenReturn(List.of(List.of(plan, secondPlan)));
+    doAnswer(invocation -> {
+      if ("src2".equals(invocation.getArgument(0))) {
+        throw new RuntimeException("table boom");
+      }
+
+      @SuppressWarnings("unchecked")
+      Consumer<RowChunk> consumer = invocation.getArgument(5);
+      consumer.accept(new RowChunk(List.of(Map.of("ID", 1L)), 1L));
+
+      return null;
+    }).when(rowReader).forEachChunk(anyString(), anyList(), any(), any(), anyInt(), any());
+    when(transactionTemplate.execute(any())).thenReturn(1L);
+
+    assertThatThrownBy(() -> engine.migrate("job-1", null, state))
+      .isInstanceOf(RuntimeException.class)
+      .hasMessageContaining("table boom");
+  }
+
+  @Test
+  void refusesToSucceedWhenCancelledDuringValidation() {
+    MigrationJobState realState = new MigrationJobState("job-cancel", "initial-load", null);
+    when(transactionTemplate.execute(any())).thenReturn(1L);
+    when(validator.validate(anyList())).thenAnswer(invocation -> {
+      realState.requestCancel();
+
+      return List.of();
+    });
+
+    assertThatThrownBy(() -> engine.migrate("job-cancel", null, realState))
+      .isInstanceOf(MigrationCancelledException.class);
+
+    verify(auditRepository).recordValidation(eq("job-cancel"), anyList());
+  }
+
+  @Test
   void failsWhenTheWriterReportsFewerRowsThanTheChunk() {
     doAnswer(invocation -> {
       @SuppressWarnings("unchecked")

@@ -4,9 +4,12 @@ import io.github.baileyseye.migration.config.BargeMigrationProperties;
 import io.github.baileyseye.migration.core.exception.TargetAccessException;
 import io.github.baileyseye.migration.core.model.JobStatus;
 import io.github.baileyseye.migration.core.model.MigrationReport;
+import io.github.baileyseye.migration.core.model.TableReport;
+import io.github.baileyseye.migration.core.model.ValidationResult;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
@@ -18,8 +21,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 public class MigrationAuditRepository {
 
   private static final Logger log = LoggerFactory.getLogger(MigrationAuditRepository.class);
-  private static final int SCHEMA_VERSION = 2;
+  private static final int SCHEMA_VERSION = 3;
   private static final int MAX_AUDIT_ERROR_LENGTH = 4_000;
+  private static final int MAX_AUDIT_TEXT_LENGTH = 4_000;
   private static final java.util.regex.Pattern COPY_VALUE = java.util.regex.Pattern.compile(
     "(?m)(COPY\\s+[^\\n]*, line \\d+, column [^:]+: ).*$");
 
@@ -39,6 +43,7 @@ public class MigrationAuditRepository {
     }
 
     String table = qualifiedTable(tableName());
+    String tableDetails = qualifiedTable(tableDetailsName());
     String schemaTable = qualifiedTable(schemaTableName());
 
     try {
@@ -54,9 +59,24 @@ public class MigrationAuditRepository {
         + "error_message TEXT,"
         + "validated BOOLEAN,"
         + "source_scn BIGINT,"
+        + "validation_summary TEXT,"
+        + "skipped_objects TEXT,"
         + "started_at TIMESTAMP WITH TIME ZONE NOT NULL,"
         + "finished_at TIMESTAMP WITH TIME ZONE,"
         + "updated_at TIMESTAMP WITH TIME ZONE NOT NULL"
+        + ")");
+      jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS " + tableDetails + " ("
+        + "job_id VARCHAR(64) NOT NULL,"
+        + "table_name VARCHAR(255) NOT NULL,"
+        + "source_table VARCHAR(255),"
+        + "rows_loaded BIGINT NOT NULL DEFAULT 0,"
+        + "duration_ms BIGINT NOT NULL DEFAULT 0,"
+        + "status VARCHAR(32) NOT NULL,"
+        + "validated BOOLEAN,"
+        + "validation_details TEXT,"
+        + "error_message TEXT,"
+        + "updated_at TIMESTAMP WITH TIME ZONE NOT NULL,"
+        + "PRIMARY KEY (job_id, table_name)"
         + ")");
       jdbcTemplate.execute("CREATE TABLE IF NOT EXISTS " + schemaTable + " ("
         + "id SMALLINT PRIMARY KEY,"
@@ -99,6 +119,8 @@ public class MigrationAuditRepository {
     addColumn(table, "error_message", "TEXT");
     addColumn(table, "validated", "BOOLEAN");
     addColumn(table, "source_scn", "BIGINT");
+    addColumn(table, "validation_summary", "TEXT");
+    addColumn(table, "skipped_objects", "TEXT");
     addColumn(table, "started_at", "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()");
     addColumn(table, "finished_at", "TIMESTAMP WITH TIME ZONE");
     addColumn(table, "updated_at", "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()");
@@ -190,6 +212,24 @@ public class MigrationAuditRepository {
     }
   }
 
+  /**
+   * Refreshes the job heartbeat so long-running phases are not considered stale.
+   *
+   * @since 1.0.0
+   */
+  public void touch(String jobId) {
+    ensureTable();
+
+    try {
+      jdbcTemplate.update(
+        "UPDATE " + qualifiedTable() + " SET updated_at = ? WHERE job_id = ? AND status = ?",
+        Timestamp.from(Instant.now()), jobId, JobStatus.RUNNING.name());
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to touch the migration job record " + jobId,
+        exception);
+    }
+  }
+
   /** Records the Oracle snapshot SCN captured at the beginning of the job. */
   public void recordSourceScn(String jobId, Long scn) {
     ensureTable();
@@ -200,6 +240,162 @@ public class MigrationAuditRepository {
         scn, Timestamp.from(Instant.now()), jobId);
     } catch (DataAccessException exception) {
       throw new TargetAccessException("Unable to store the source SCN for migration job "
+        + jobId, exception);
+    }
+  }
+
+  /**
+   * Stores planning warnings about skipped tables/columns/target-only fields.
+   *
+   * @since 1.0.0
+   */
+  public void recordSkippedObjects(String jobId, List<String> skippedObjects) {
+    ensureTable();
+
+    try {
+      jdbcTemplate.update(
+        "UPDATE " + qualifiedTable() + " SET skipped_objects = ?, updated_at = ? WHERE job_id = ?",
+        limitText(skippedObjects == null ? null : String.join("\n", skippedObjects)),
+        Timestamp.from(Instant.now()), jobId);
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to store skipped objects for migration job "
+        + jobId, exception);
+    }
+  }
+
+  /**
+   * Records a successfully loaded table.
+   *
+   * @since 1.0.0
+   */
+  public void recordTable(String jobId, String sourceTable, TableReport report) {
+    ensureTable();
+
+    Instant now = Instant.now();
+
+    try {
+      jdbcTemplate.update(
+        "INSERT INTO " + qualifiedTable(tableDetailsName())
+          + " (job_id, table_name, source_table, rows_loaded, duration_ms, status,"
+          + " error_message, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+          + " ON CONFLICT (job_id, table_name) DO UPDATE SET"
+          + " source_table = EXCLUDED.source_table, rows_loaded = EXCLUDED.rows_loaded,"
+          + " duration_ms = EXCLUDED.duration_ms, status = EXCLUDED.status,"
+          + " error_message = EXCLUDED.error_message, updated_at = EXCLUDED.updated_at",
+        jobId, report.table(), sourceTable, report.rowsLoaded(), report.durationMillis(),
+        report.status(), report.error(), Timestamp.from(now));
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to store table audit for '" + report.table()
+        + "' in migration job " + jobId, exception);
+    }
+  }
+
+  /**
+   * Records a table whose load failed before a TableReport could be completed.
+   *
+   * @since 1.0.0
+   */
+  public void recordTableFailure(
+    String jobId,
+    String sourceTable,
+    String targetTable,
+    long durationMillis,
+    String error) {
+    ensureTable();
+
+    try {
+      jdbcTemplate.update(
+        "INSERT INTO " + qualifiedTable(tableDetailsName())
+          + " (job_id, table_name, source_table, rows_loaded, duration_ms, status,"
+          + " error_message, updated_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?)"
+          + " ON CONFLICT (job_id, table_name) DO UPDATE SET"
+          + " source_table = EXCLUDED.source_table, status = EXCLUDED.status,"
+          + " error_message = EXCLUDED.error_message, updated_at = EXCLUDED.updated_at",
+        jobId, targetTable, sourceTable, durationMillis, "FAILED", sanitizeError(error),
+        Timestamp.from(Instant.now()));
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to store failed table audit for '" + targetTable
+        + "' in migration job " + jobId, exception);
+    }
+  }
+
+  /**
+   * Persists per-table validation results and the job-level validation summary.
+   *
+   * @since 1.0.0
+   */
+  public void recordValidation(String jobId, List<ValidationResult> results) {
+    ensureTable();
+
+    List<String> summaryParts = new ArrayList<>();
+    int mismatches = 0;
+
+    try {
+      for (ValidationResult result : results) {
+        String details = result.differences().isEmpty()
+          ? "OK" : String.join("; ", result.differences());
+        String limitedDetails = limitText(sanitizeError(details));
+
+        jdbcTemplate.update(
+          "UPDATE " + qualifiedTable(tableDetailsName())
+            + " SET validated = ?, validation_details = ?, updated_at = ?"
+            + " WHERE job_id = ? AND table_name = ?",
+          result.matches(), limitedDetails, Timestamp.from(Instant.now()), jobId, result.table());
+
+        if (!result.matches()) {
+          mismatches++;
+          summaryParts.add(result.table() + ": " + details);
+        }
+      }
+
+      String summary = mismatches == 0
+        ? "PASSED tables=" + results.size()
+        : "FAILED mismatches=" + mismatches + " " + String.join("; ", summaryParts);
+
+      jdbcTemplate.update(
+        "UPDATE " + qualifiedTable()
+          + " SET validated = ?, validation_summary = ?, updated_at = ? WHERE job_id = ?",
+        mismatches == 0, limitText(snippet(summary)), Timestamp.from(Instant.now()), jobId);
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to store validation audit for migration job "
+        + jobId, exception);
+    }
+  }
+
+  /**
+   * Marks validation as skipped by configuration.
+   *
+   * @since 1.0.0
+   */
+  public void recordValidationSkipped(String jobId) {
+    ensureTable();
+
+    try {
+      jdbcTemplate.update(
+        "UPDATE " + qualifiedTable()
+          + " SET validated = FALSE, validation_summary = ?, updated_at = ? WHERE job_id = ?",
+        "SKIPPED (validate-after-load=false)", Timestamp.from(Instant.now()), jobId);
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to store validation skip for migration job "
+        + jobId, exception);
+    }
+  }
+
+  /**
+   * Records a validation phase failure without masking the original exception.
+   *
+   * @since 1.0.0
+   */
+  public void recordValidationFailure(String jobId, String error) {
+    ensureTable();
+
+    try {
+      jdbcTemplate.update(
+        "UPDATE " + qualifiedTable()
+          + " SET validated = FALSE, validation_summary = ?, updated_at = ? WHERE job_id = ?",
+        limitText("ERROR: " + sanitizeError(error)), Timestamp.from(Instant.now()), jobId);
+    } catch (DataAccessException exception) {
+      throw new TargetAccessException("Unable to store validation failure for migration job "
         + jobId, exception);
     }
   }
@@ -239,13 +435,23 @@ public class MigrationAuditRepository {
       return null;
     }
 
-    String sanitized = COPY_VALUE.matcher(error).replaceAll("$1[redacted]");
+    return snippet(COPY_VALUE.matcher(error).replaceAll("$1[redacted]"));
+  }
 
-    if (sanitized.length() > MAX_AUDIT_ERROR_LENGTH) {
-      return sanitized.substring(0, MAX_AUDIT_ERROR_LENGTH) + "... [truncated]";
+  private static String snippet(String value) {
+    if (value == null || value.length() <= MAX_AUDIT_ERROR_LENGTH) {
+      return value;
     }
 
-    return sanitized;
+    return value.substring(0, MAX_AUDIT_ERROR_LENGTH) + "... [truncated]";
+  }
+
+  private static String limitText(String value) {
+    if (value == null || value.length() <= MAX_AUDIT_TEXT_LENGTH) {
+      return value;
+    }
+
+    return value.substring(0, MAX_AUDIT_TEXT_LENGTH) + "... [truncated]";
   }
 
   public void cancel(String jobId) {
@@ -278,6 +484,8 @@ public class MigrationAuditRepository {
         resultSet.getString("error_message"),
         resultSet.getObject("validated", Boolean.class),
         resultSet.getObject("source_scn", Long.class),
+        resultSet.getString("validation_summary"),
+        resultSet.getString("skipped_objects"),
         instant(resultSet.getTimestamp("started_at")),
         instant(resultSet.getTimestamp("finished_at"))),
       jobId);
@@ -302,6 +510,8 @@ public class MigrationAuditRepository {
         resultSet.getString("error_message"),
         resultSet.getObject("validated", Boolean.class),
         resultSet.getObject("source_scn", Long.class),
+        resultSet.getString("validation_summary"),
+        resultSet.getString("skipped_objects"),
         instant(resultSet.getTimestamp("started_at")),
         instant(resultSet.getTimestamp("finished_at"))),
       Math.max(limit, 1));
@@ -317,6 +527,10 @@ public class MigrationAuditRepository {
 
   private String schemaTableName() {
     return tableName() + "_schema";
+  }
+
+  private String tableDetailsName() {
+    return tableName() + "_table";
   }
 
   private String qualifiedTable() {
@@ -371,7 +585,28 @@ public class MigrationAuditRepository {
     String error,
     Boolean validated,
     Long sourceScn,
+    String validationSummary,
+    String skippedObjects,
     Instant startedAt,
     Instant finishedAt) {
+
+    /** Source-compatible constructor without the 1.0 validation/skipped fields. */
+    public AuditRecord(
+      String jobId,
+      String mode,
+      JobStatus status,
+      String requestedTable,
+      String currentTable,
+      Integer tablesTotal,
+      int tablesCompleted,
+      long rowsLoaded,
+      String error,
+      Boolean validated,
+      Long sourceScn,
+      Instant startedAt,
+      Instant finishedAt) {
+      this(jobId, mode, status, requestedTable, currentTable, tablesTotal, tablesCompleted,
+        rowsLoaded, error, validated, sourceScn, null, null, startedAt, finishedAt);
+    }
   }
 }

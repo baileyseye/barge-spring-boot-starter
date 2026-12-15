@@ -146,6 +146,33 @@ class PostgresTargetWriterTest {
     lock.close();
   }
 
+  @Test
+  void detectsALockReleasedOnAStillValidConnection() throws Exception {
+    Connection first = lockConnection(true);
+    mockLockHeld(first, false);
+    Connection second = lockConnection(true);
+    when(dataSource.getConnection()).thenReturn(first, second);
+    when(first.isValid(1)).thenReturn(true);
+    when(second.isValid(1)).thenReturn(true);
+
+    TargetWriter.AdvisoryLock lock = writer.tryLock(42L);
+    lock.verify();
+
+    verify(second).prepareStatement("SELECT pg_try_advisory_lock(?)");
+    assertThat(lock).isNotNull();
+    lock.close();
+  }
+
+  private void mockLockHeld(Connection connection, boolean held) throws SQLException {
+    PreparedStatement statement = mock(PreparedStatement.class);
+    ResultSet resultSet = mock(ResultSet.class);
+    when(connection.prepareStatement(org.mockito.ArgumentMatchers.contains("FROM pg_locks")))
+      .thenReturn(statement);
+    when(statement.executeQuery()).thenReturn(resultSet);
+    when(resultSet.next()).thenReturn(true);
+    when(resultSet.getBoolean(1)).thenReturn(held);
+  }
+
   private Connection lockConnection(boolean acquired) throws SQLException {
     Connection connection = mock(Connection.class);
     PreparedStatement statement = mock(PreparedStatement.class);

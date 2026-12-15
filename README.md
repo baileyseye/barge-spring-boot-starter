@@ -35,11 +35,8 @@ PostgreSQL tables by name, streams rows in chunks, writes them with `COPY`, vali
 statistics and records every job in the `migration_job` audit table.
 
 ```
-io.github.baileyseye:barge-spring-boot-starter:0.5.0
+io.github.baileyseye:barge-spring-boot-starter:1.0.0
 ```
-
-> 0.5.0 is prepared in this repository but is not published to Maven Central yet. Use 0.4.0 from
-> Central until the 0.5.0 release is published.
 
 ## Features
 
@@ -139,6 +136,60 @@ PostgreSQL target notes:
   as warnings because they will be filled with NULL/default/identity values; set
   `fail-on-unmapped-target-column=true` to make such columns a planning error.
 
+## Compatibility matrix
+
+| Component | Supported / verified |
+|---|---|
+| Java | Build toolchain 17; CI unit matrix runs on Java 17, 21 and 25 |
+| Spring Boot | 4.2.x (built and tested with 4.2.0 / Spring Framework 7.1.0). Boot 3.x and 4.0/4.1 are not supported |
+| PostgreSQL target | 15+ expected; CI integration matrix: `postgres:16-alpine` and `postgres:17-alpine` |
+| Oracle source | CI: Oracle Free 23ai + ojdbc11 23.26.4.0.0. Expected production matrix: Oracle Database 19c, 21c and 23ai with a matching ojdbc11 build. Oracle 11g/12c use standard SQL features (`ROWNUM`, `V$SESSION`, `DBMS_FLASHBACK`, `DBMS_LOB`, `UTL_RAW`) but are not certified by CI; validate them with a compatible ojdbc8/ojdbc11 driver before the window |
+| Optional integrations | PostgreSQL/Oracle drivers, Actuator health and Micrometer are optional (`provided`/`optional` in the POM) |
+
+Integration tests read `BARGE_TEST_POSTGRES_IMAGE` and `BARGE_TEST_ORACLE_IMAGE` to run against another
+local image without changing code.
+
+## Public API and stability
+
+The detailed contract is in [`docs/public-api.md`](docs/public-api.md). In short: every public type
+in the main jar is covered by the reflection baseline check
+(`PublicApiCompatibilityTest`). 1.x keeps existing type/method signatures, record components, enum
+constants and configuration defaults; new SPI methods must be `default`; breaking removals happen
+only in a major release after a deprecation cycle. `TablePlan`, `ColumnPlan` and `ColumnMetadata`
+are public contract records because `TargetWriter` and `MigrationValidator` receive them.
+`runner.plan()` is a read-only dry run of the same planning checks.
+
+## Downtime migration runbook
+
+1. Prepare the target schema with Flyway/Liquibase (tables, types, constraints, indexes, generated
+   columns). The starter moves data only; it does not migrate Oracle DDL, PL/SQL, triggers, views,
+   grants, partitions or Oracle sequences.
+2. Stop all source writers (application, schedulers, other schemas with grants, DB links) or take
+   one consistent point-in-time snapshot of the whole database/PDB. Prefer a read-only snapshot
+   account. With `source-guard.enabled=true` (default) grant `SELECT ON V_$SESSION`, `V_$DATABASE`
+   and `EXECUTE ON DBMS_FLASHBACK`; `require-idle=true` and `fail-on-scn-change=true` are the
+   defaults.
+3. Run `runner.plan()` against the prepared target before the window. It surfaces missing target
+   tables/columns, unknown Oracle types, narrowing numeric/character mappings, `TIMESTAMP(>6)`
+   precision loss and unmapped target columns without touching data.
+4. Rehearse on a production-sized copy and measure the full cycle: load, `post-load-sql`,
+   statistics/checksum validation, `ANALYZE` and index rebuild. Tune `chunk-size`,
+   `table-parallelism`, `range-parallelism`, `validate-distinct-counts` and pre-load index/FK drops
+   to fit the window.
+5. Choose recovery behavior: `resume-enabled=true` for tables with a single numeric primary key;
+   add `reload-non-resumable-tables=true` when composite/non-numeric-key tables may fail mid-load;
+   use `truncate-before-load=true` for a clean reload; configure `failure-sql` to restore objects
+   dropped by `pre-load-sql`.
+6. Run exactly one migration instance (`parallelism: 1`, Kubernetes `parallelism: 1`). Chunks commit
+   independently; completed tables are recorded in `migration_job_table`.
+7. Sign off using `migration_job` (`validated`, `validation_summary`, `source_scn`,
+   `skipped_objects`) and `migration_job_table` (rows, duration, status, validation details). Run
+   business reconciliations (debit=credit, balances, orphan checks) through a custom
+   `MigrationValidator`.
+8. One-shot mode exits `0` only for `SUCCEEDED` with `validated=true`. If the window fails, restore
+   or truncate the target according to the runbook and return traffic to Oracle; the starter does not
+   provide online CDC or dual-write.
+
 ## Quick start
 
 ### 1. Dependency
@@ -146,7 +197,7 @@ PostgreSQL target notes:
 Gradle:
 
 ```kotlin
-implementation("io.github.baileyseye:barge-spring-boot-starter:0.5.0")
+implementation("io.github.baileyseye:barge-spring-boot-starter:1.0.0")
 ```
 
 Maven:
@@ -155,7 +206,7 @@ Maven:
 <dependency>
   <groupId>io.github.baileyseye</groupId>
   <artifactId>barge-spring-boot-starter</artifactId>
-  <version>0.5.0</version>
+  <version>1.0.0</version>
 </dependency>
 ```
 
@@ -367,9 +418,10 @@ All properties are under `barge.migration`.
 | `run-on-startup.table` | none | Restrict startup job to one table |
 | `run-on-startup.exit-after-completion` | `false` | Run synchronously, close the context and `System.exit(0/1)` |
 | `bootstrap.enabled` | `true` | Create the audit table on startup |
-| `audit.table-name` | `migration_job` | Audit table name in the target schema; the version table is `<name>_schema` |
+| `audit.table-name` | `migration_job` | Audit table name in the target schema; per-table details use `<name>_table`, schema version uses `<name>_schema` |
 | `audit.recover-stale-jobs` | `true` | Mark abandoned `RUNNING` audit records as `FAILED` on startup |
 | `audit.stale-after` | `24h` | Age after which a `RUNNING` audit record is considered abandoned |
+| `audit.heartbeat-interval` | `30s` | How often a running job refreshes `updated_at` during load/validation/vacuum; `0` disables |
 | `lock.enabled` | `true` | PostgreSQL session-level advisory migration lock (requires session pooling or a direct connection) |
 | `lock.key` | `7346287123456789` | Advisory lock key, identical on all instances |
 
@@ -606,6 +658,15 @@ actionable message instead of overflowing; set the sequence manually in that cas
   a computed-value mismatch fails validation.
 - `runner.plan()` / `runner.plan(table)` builds the same planning result without reading rows or
   writing the target. Run it before the downtime window to surface coverage and type errors early.
+- A heartbeat refreshes `migration_job.updated_at` during long loads, validation and vacuuming, so
+  stale-job recovery does not mark a live long-running validation as failed.
+- Per-table load results are written to `<audit.table-name>_table`; validation writes per-table
+  details there and a job-level `validation_summary`; planning warnings for skipped objects are
+  stored in `skipped_objects`.
+- Advisory lock verification checks `pg_locks` for the lock key, not only `Connection.isValid`, so
+  a lock released manually on a live connection is detected and re-acquired or reported.
+- Validation checks cancellation before and after the validator runs; cancellation during a long
+  full-table scan is observed when the scan returns.
 - A job with no selected tables fails by default (`fail-on-empty-plan=true`); the previous warning-
   only behavior is available with `fail-on-empty-plan=false`.
 - `runAsync` submits to a bounded queue (100 jobs). When it is full, the call fails with a
@@ -683,7 +744,7 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
         - name: barge
-          image: registry.example.com/barge-runner:0.5.0
+          image: registry.example.com/barge-runner:1.0.0
           envFrom:
             - secretRef:
                 name: barge-secrets      # SOURCE_URL, SOURCE_USER, SOURCE_PASSWORD
@@ -832,22 +893,42 @@ CREATE TABLE IF NOT EXISTS migration_job (
   error_message TEXT,
   validated BOOLEAN,
   source_scn BIGINT,
+  validation_summary TEXT,
+  skipped_objects TEXT,
   started_at TIMESTAMP WITH TIME ZONE NOT NULL,
   finished_at TIMESTAMP WITH TIME ZONE,
   updated_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS migration_job_table (
+  job_id VARCHAR(64) NOT NULL,
+  table_name VARCHAR(255) NOT NULL,
+  source_table VARCHAR(255),
+  rows_loaded BIGINT NOT NULL DEFAULT 0,
+  duration_ms BIGINT NOT NULL DEFAULT 0,
+  status VARCHAR(32) NOT NULL,
+  validated BOOLEAN,
+  validation_details TEXT,
+  error_message TEXT,
+  updated_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  PRIMARY KEY (job_id, table_name)
+);
 ```
 
 The table name is configurable with `barge.migration.audit.table-name` (default `migration_job`);
-the schema-version table is `<table-name>_schema` (current schema version 2). Startup applies
-idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` upgrades, so an audit table created by an older
-version remains usable. `validated` records whether post-load validation passed and `source_scn`
-records the Oracle SCN captured at job start. Audit `error_message` redacts PostgreSQL COPY values
-and is truncated to 4000 characters. With `audit.recover-stale-jobs=true` (default), startup marks `RUNNING` rows whose
-`updated_at` is older than `audit.stale-after` (default 24 hours) as `FAILED`, so a crashed process
-does not leave a permanently active-looking job. A version newer than the starter supports fails with a clear error instead of writing
-into an unknown schema. When `bootstrap.enabled=false`, create both tables (using the DDL above with
-the configured name) before the first run.
+the per-table table is `<table-name>_table` and the schema-version table is `<table-name>_schema`
+(current schema version 3). Startup applies idempotent `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`
+upgrades, so an audit table created by an older version remains usable. `validated` records whether
+post-load validation passed, `source_scn` records the Oracle SCN captured at job start,
+`validation_summary` stores PASSED/FAILED/SKIPPED details and `skipped_objects` stores planning
+warnings when strict coverage is relaxed. Audit `error_message` redacts PostgreSQL COPY values and
+is truncated to 4000 characters. With `audit.recover-stale-jobs=true` (default), startup marks
+`RUNNING` rows whose `updated_at` is older than `audit.stale-after` (default 24 hours) as `FAILED`,
+so a crashed process does not leave a permanently active-looking job; the running job refreshes
+`updated_at` every `audit.heartbeat-interval` (default 30s). A version newer than the starter
+supports fails with a clear error instead of writing into an unknown schema. When
+`bootstrap.enabled=false`, create the three audit tables (using the DDL above with the configured
+name) before the first run.
 
 ## Schema expectations
 
@@ -881,22 +962,28 @@ From this repository (Docker required):
 The integration suite exercises real Oracle/PostgreSQL behavior: the type matrix including
 `CHAR`, `RAW`, `CLOB`/`BLOB`, `TIMESTAMP WITH TIME ZONE` and intervals, parallel range loading with
 LOBs, chunking, COPY, aggregate validation, full checksums, JSON canonicalization, generated-column
-validation, resume, identity restart, parallel table loading and audit-schema upgrades. The CI images
-are Oracle Database Free 23 and PostgreSQL 17; verify the configured ojdbc driver against your own
-Oracle 11g/12c/19c version before the migration window.
+validation, resume, mid-load failure recovery, composite-key reload, identity restart, parallel
+table loading and audit-schema upgrades. The CI integration matrix runs Oracle Database Free 23
+against PostgreSQL 16 and 17 (`BARGE_TEST_POSTGRES_IMAGE`/`BARGE_TEST_ORACLE_IMAGE` can override
+images locally); verify the configured ojdbc driver against your own Oracle 11g/12c/19c version
+before the migration window. The `consumer-smoke` CI job publishes the starter to `mavenLocal` and
+builds a temporary consumer project against the published artifact, covering POM, optional
+dependencies and auto-configuration from a consumer's point of view.
 
 ## Versioning and compatibility
 
 The project follows Semantic Versioning. Public API changes are documented in
-[CHANGELOG.md](CHANGELOG.md); pre-1.0 releases may still contain breaking changes, but each one is
-called out explicitly. The jar declares `Automatic-Module-Name: io.github.baileyseye.migration`.
+[CHANGELOG.md](CHANGELOG.md) and [`docs/public-api.md`](docs/public-api.md). Starting with 1.0.0,
+public signatures and configuration defaults are frozen for 1.x; breaking changes require a major
+release after deprecation, and binary/source compatibility is checked by the API baseline test.
+The jar declares `Automatic-Module-Name: io.github.baileyseye.migration`.
 
 ### Spring Boot compatibility
 
 | Spring Boot | Starter | Status |
 |---|---|---|
-| 4.2.x | 0.3.x | Supported. Built and tested with 4.2.0 / Spring Framework 7.1.0. |
-| 4.2.x | 0.2.x | Previous release. Same Boot 4.2 baseline; upgrade to 0.3.x for the hardening fixes. |
+| 4.2.x | 1.0.x | Supported. Built and tested with 4.2.0 / Spring Framework 7.1.0. |
+| 4.2.x | 0.3.x-0.5.x | Previous releases on the same Boot 4.2 baseline; upgrade to 1.0.0 for strict planning and audit v3. |
 | 3.5.x and earlier | 0.1.x | Legacy line. Public OSS security fixes for Spring 6.2/Boot 3.5 ended, so 0.1.x keeps the known Spring and Actuator CVEs. |
 
 Boot 4.0/4.1 are not covered by CI. The published POM declares 4.2.0, so use the 4.2.x line.
@@ -968,6 +1055,7 @@ src/main/java/io/github/baileyseye/migration
 └── job/        runner, job state, audit repository
 
 src/test/java  unit tests + Testcontainers integration test
+docs/          public API/compatibility policy and branding assets
 ```
 
 ## License

@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.0] - 2026-12-15
 
 ### Fixed
 
@@ -32,31 +32,48 @@ All notable changes to this project are documented here. The format follows
   verified again after validation.
 - One-shot mode exits `0` only when status is `SUCCEEDED` and `report.validated()` is true.
 - Audit errors redact PostgreSQL COPY values and are truncated to 4000 characters.
+- Advisory lock verification checks `pg_locks` for the lock key instead of relying only on
+  `Connection.isValid`, so a manually released lock is detected and re-acquired or reported.
 
 ### Added
 
-- Audit schema version 2: `validated` and `source_scn` columns (with idempotent upgrade of older
-  audit tables); `JobSnapshot` exposes both fields.
+- Audit schema version 3: job-level `validated`, `source_scn`, `validation_summary`,
+  `skipped_objects` and per-table `<audit.table-name>_table` with rows, duration, status,
+  validation details and error; idempotent upgrade from older schemas. `JobSnapshot` exposes the
+  validation summary and skipped objects.
 - `MigrationRunner.plan()` / `plan(table)` for a read-only pre-window dry run of planning checks.
 - `table-parallelism` for concurrent loading of independent tables at the same foreign-key level;
   pool-size validation accounts for `table-parallelism * range-parallelism + 1`.
 - `reload-non-resumable-tables` to truncate and reload only non-empty tables without a single numeric
   primary key when `resume-enabled=true` is used for retry.
-- Unit/integration coverage for JSON canonicalization, generated-column validation, strict planning,
-  type mappings, parallel table loading and audit schema v2.
+- `audit.heartbeat-interval` (default 30s) to refresh `migration_job.updated_at` during long load,
+  validation and vacuum phases so stale-job recovery does not mark a live job as failed.
+- Public API and compatibility policy in `docs/public-api.md` plus `PublicApiCompatibilityTest`
+  with a committed reflection baseline.
+- Consumer-contract CI job that publishes the starter to `mavenLocal` and builds a temporary
+  consumer project against the published artifact, including POM/optional dependencies and
+  auto-configuration.
+- Compatibility matrix: PostgreSQL 16/17 integration matrix, configurable `BARGE_TEST_*_IMAGE`
+  variables, documented Java/Spring Boot/Oracle matrix.
+- Failure-recovery integration coverage for mid-load target failure + resume and composite-key
+  reload; unit coverage for table-parallel failure, cancellation during validation, heartbeat,
+  lock ownership detection and audit v3.
+- Downtime migration runbook and limitation list in README.
 
 ### Changed
 
 - Public records gained compatible components: `ColumnMetadata.generated`,
   `TablePlan.validationOnlyColumns` (with the old constructors retained) and
-  `JobSnapshot.validated`/`sourceScn` (old constructor retained).
-- `source-guard.fail-on-scn-change` now defaults to `true`; `table-parallelism` and
-  `reload-non-resumable-tables` default to sequential/disabled.
+  `JobSnapshot.validated`/`sourceScn`/`validationSummary`/`skippedObjects` (old constructors
+  retained).
+- `source-guard.fail-on-scn-change` now defaults to `true`; `table-parallelism`,
+  `reload-non-resumable-tables` and `audit.heartbeat-interval` defaults are documented.
+- Version bumped to 1.0.0; README dependency examples and compatibility tables updated.
 
 ### Removed
 
-- `samples/demo-app` and the `consumer-smoke` CI job were removed; the README quick-start examples
-  cover usage.
+- `samples/demo-app` was removed; consumer-contract verification uses an internal test fixture and a
+  temporary CI project instead of a user-facing demo application.
 
 ## [0.5.0] - 2026-12-12
 
@@ -344,6 +361,7 @@ Prepared in the repository; not published to Maven Central yet.
 - Optional Micrometer metrics, Actuator health, source-guard, retry and one-shot mode.
 - Spring Boot 3.5.x / Java 17 support.
 
+[1.0.0]: https://github.com/baileyseye/barge-spring-boot-starter/compare/v0.4.0...HEAD
 [0.5.0]: https://github.com/baileyseye/barge-spring-boot-starter/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.4.0
 [0.3.2]: https://github.com/baileyseye/barge-spring-boot-starter/releases/tag/v0.3.2

@@ -52,11 +52,11 @@ class StressAndEdgeCasesIT {
   private static final int CANCEL_ROWS = 100_000;
 
   @Container
-  static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim")
+  static final OracleContainer ORACLE = new OracleContainer(TestImages.ORACLE)
     .withStartupTimeout(Duration.ofMinutes(5));
 
   @Container
-  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
+  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(TestImages.POSTGRES);
 
   @BeforeAll
   static void prepareSchemas() throws Exception {

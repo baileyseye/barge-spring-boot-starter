@@ -18,7 +18,7 @@
 
 Требуются Java 17+ и Spring Boot 4.2.x.
 
-> Английская версия [`README.md`](README.md) обновлена для 0.5.0; русский перевод может отставать.
+> Английская версия [`README.md`](README.md) синхронизирована с русским переводом для 1.0.0.
 > Список изменений релиза лежит в [`CHANGELOG.md`](CHANGELOG.md).
 
 Это одноджарный Spring Boot starter, который переносит данные из Oracle в PostgreSQL почти без
@@ -38,11 +38,8 @@ PostgreSQL по имени, читает строки порциями, запи
 статистику и регистрирует каждую задачу в таблице аудита `migration_job`.
 
 ```
-io.github.baileyseye:barge-spring-boot-starter:0.5.0
+io.github.baileyseye:barge-spring-boot-starter:1.0.0
 ```
-
-> 0.5.0 подготовлена в репозитории, но ещё не опубликована в Maven Central. До публикации
-> используйте 0.4.0 из Central.
 
 ## Возможности
 
@@ -144,6 +141,60 @@ io.github.baileyseye:barge-spring-boot-starter:0.5.0
   identity. Они логируются предупреждением, потому что заполнятся NULL/default/identity; задайте
   `fail-on-unmapped-target-column=true`, чтобы такие столбцы стали ошибкой планирования.
 
+## Матрица совместимости
+
+| Компонент | Поддерживается / проверено |
+|---|---|
+| Java | Toolchain сборки 17; CI-матрица unit-сборки на Java 17, 21 и 25 |
+| Spring Boot | 4.2.x (собирается и тестируется с 4.2.0 / Spring Framework 7.1.0). Boot 3.x и 4.0/4.1 не поддерживаются |
+| PostgreSQL цель | Ожидается 15+; CI-матрица интеграции: `postgres:16-alpine` и `postgres:17-alpine` |
+| Oracle источник | CI: Oracle Free 23ai + ojdbc11 23.26.4.0.0. Ожидаемая прод-матрица: Oracle Database 19c, 21c и 23ai с подходящей версией ojdbc11. Oracle 11g/12c используют стандартные SQL-возможности (`ROWNUM`, `V$SESSION`, `DBMS_FLASHBACK`, `DBMS_LOB`, `UTL_RAW`), но не сертифицированы CI; проверьте их с совместимым ojdbc8/ojdbc11 до окна |
+| Необязательные интеграции | Драйверы PostgreSQL/Oracle, Actuator health и Micrometer — опциональные (`provided`/`optional` в POM) |
+
+Интеграционные тесты читают `BARGE_TEST_POSTGRES_IMAGE` и `BARGE_TEST_ORACLE_IMAGE`, чтобы
+запускаться на другом локальном образе без правки кода.
+
+## Публичный API и стабильность
+
+Подробный контракт — в [`docs/public-api.md`](docs/public-api.md). Коротко: все публичные типы
+основного jar покрыты проверкой базовой линии через reflection (`PublicApiCompatibilityTest`).
+В 1.x сохраняются существующие сигнатуры типов/методов, компоненты record, константы enum и
+дефолты конфигурации; новые методы SPI должны быть `default`; ломающие удаления возможны только
+в major-релизе после цикла deprecation. `TablePlan`, `ColumnPlan` и `ColumnMetadata` — публичные
+контрактные record, потому что их получают `TargetWriter` и `MigrationValidator`. `runner.plan()` —
+read-only dry-run тех же проверок планирования.
+
+## Runbook миграции в окно простоя
+
+1. Подготовьте целевую схему через Flyway/Liquibase (таблицы, типы, ограничения, индексы,
+   generated-колонки). Starter переносит только данные; Oracle DDL, PL/SQL, триггеры, views,
+   гранты, партиции и Oracle sequence он не мигрирует.
+2. Остановите всех писателей источника (приложение, шедулеры, другие схемы с грантами, DB links)
+   или снимите один согласованный point-in-time снэпшот всей БД/PDB. Предпочтительна read-only
+   учётная запись снэпшота. При `source-guard.enabled=true` (по умолчанию) выдайте
+   `SELECT ON V_$SESSION`, `V_$DATABASE` и `EXECUTE ON DBMS_FLASHBACK`; дефолты —
+   `require-idle=true` и `fail-on-scn-change=true`.
+3. Запустите `runner.plan()` по подготовленной цели до окна. Он покажет отсутствующие целевые
+   таблицы/колонки, неизвестные типы Oracle, сужающие numeric/character-маппинги, потерю точности
+   `TIMESTAMP(>6)` и несопоставленные целевые колонки без доступа к данным.
+4. Отрепетируйте на копии прод-объёма и измерьте полный цикл: загрузка, `post-load-sql`,
+   statistics/checksum-проверка, `ANALYZE` и пересоздание индексов. Подберите `chunk-size`,
+   `table-parallelism`, `range-parallelism`, `validate-distinct-counts` и снятие индексов/FK в
+   pre-load, чтобы уложиться в окно.
+5. Выберите стратегию восстановления: `resume-enabled=true` для таблиц с одним числовым PK;
+   добавьте `reload-non-resumable-tables=true`, если таблицы с composite/нечисловым ключом могут
+   упасть посреди загрузки; `truncate-before-load=true` для чистой перезагрузки; `failure-sql` для
+   восстановления объектов, снятых `pre-load-sql`.
+6. Запускайте ровно один экземпляр миграции (`parallelism: 1`, Kubernetes `parallelism: 1`).
+   Порции коммитятся независимо; завершённые таблицы пишутся в `migration_job_table`.
+7. Принимайте результат по `migration_job` (`validated`, `validation_summary`, `source_scn`,
+   `skipped_objects`) и `migration_job_table` (строки, длительность, статус, детали проверки).
+   Финансовые бизнес-сверки (дебет=кредит, балансы, сиротские строки) запускайте своим
+   `MigrationValidator`.
+8. One-shot режим выходит с `0` только при `SUCCEEDED` и `validated=true`. Если окно сорвалось,
+   восстановите/очистите цель по runbook и верните трафик в Oracle; онлайн-CDC или dual-write
+   starter не предоставляет.
+
 ## Быстрый старт
 
 ### 1. Зависимость
@@ -151,7 +202,7 @@ io.github.baileyseye:barge-spring-boot-starter:0.5.0
 Gradle:
 
 ```kotlin
-implementation("io.github.baileyseye:barge-spring-boot-starter:0.5.0")
+implementation("io.github.baileyseye:barge-spring-boot-starter:1.0.0")
 ```
 
 Maven:
@@ -160,7 +211,7 @@ Maven:
 <dependency>
   <groupId>io.github.baileyseye</groupId>
   <artifactId>barge-spring-boot-starter</artifactId>
-  <version>0.5.0</version>
+  <version>1.0.0</version>
 </dependency>
 ```
 
@@ -372,9 +423,10 @@ class MigrationAdminController {
 | `run-on-startup.table` | нет | Ограничить задачу при старте одной таблицей |
 | `run-on-startup.exit-after-completion` | `false` | Выполнять синхронно, закрыть контекст и вызвать `System.exit(0/1)` |
 | `bootstrap.enabled` | `true` | Создавать таблицу аудита при старте |
-| `audit.table-name` | `migration_job` | Имя таблицы аудита в схеме цели; таблица версий называется `<name>_schema` |
+| `audit.table-name` | `migration_job` | Имя таблицы аудита в схеме цели; детали по таблицам — `<name>_table`, версия схемы — `<name>_schema` |
 | `audit.recover-stale-jobs` | `true` | Помечать заброшенные `RUNNING`-записи аудита как `FAILED` при старте |
 | `audit.stale-after` | `24h` | Возраст, после которого `RUNNING`-запись считается заброшенной |
+| `audit.heartbeat-interval` | `30s` | Как часто выполняющаяся задача обновляет `updated_at` при загрузке/проверке/vacuum; `0` отключает |
 | `lock.enabled` | `true` | Advisory-блокировка миграции уровня сессии PostgreSQL (требует session pooling или прямого соединения) |
 | `lock.key` | `7346287123456789` | Ключ advisory-блокировки, одинаковый на всех экземплярах |
 
@@ -621,6 +673,16 @@ JVM, чтобы вторая миграция не могла начаться, 
   загрузки; расхождение вычисленного значения валит проверку.
 - `runner.plan()` / `runner.plan(table)` строит тот же план без чтения строк и записи в цель.
   Запускайте до окна простоя, чтобы заранее увидеть ошибки покрытия и типов.
+- Heartbeat обновляет `migration_job.updated_at` во время долгой загрузки, проверки и vacuum,
+  поэтому stale-recovery не помечает живую долгую проверку как упавшую.
+- Результаты загрузки по таблицам пишутся в `<audit.table-name>_table`; проверка пишет туда же
+  детали по таблицам и общий `validation_summary`, а предупреждения планирования о пропущенных
+  объектах — в `skipped_objects`.
+- Проверка advisory-блокировки смотрит `pg_locks` по ключу, а не только `Connection.isValid`:
+  блокировка, снятая вручную на живом соединении, обнаруживается и перезахватывается либо даёт
+  конфликт.
+- Проверка смотрит отмену до и после валидатора; отмена во время долгого полного сканирования
+  замечается по его завершении.
 - Задача без выбранных таблиц по умолчанию падает (`fail-on-empty-plan=true`); прежнее поведение с
   предупреждением доступно через `fail-on-empty-plan=false`.
 - `runAsync` отправляет задачу в ограниченную очередь (100 задач). Когда она полна, вызов падает с
@@ -701,7 +763,7 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
         - name: barge
-          image: registry.example.com/barge-runner:0.5.0
+          image: registry.example.com/barge-runner:1.0.0
           envFrom:
             - secretRef:
                 name: barge-secrets      # SOURCE_URL, SOURCE_USER, SOURCE_PASSWORD
@@ -853,22 +915,41 @@ CREATE TABLE IF NOT EXISTS migration_job (
   error_message TEXT,
   validated BOOLEAN,
   source_scn BIGINT,
+  validation_summary TEXT,
+  skipped_objects TEXT,
   started_at TIMESTAMP WITH TIME ZONE NOT NULL,
   finished_at TIMESTAMP WITH TIME ZONE,
   updated_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS migration_job_table (
+  job_id VARCHAR(64) NOT NULL,
+  table_name VARCHAR(255) NOT NULL,
+  source_table VARCHAR(255),
+  rows_loaded BIGINT NOT NULL DEFAULT 0,
+  duration_ms BIGINT NOT NULL DEFAULT 0,
+  status VARCHAR(32) NOT NULL,
+  validated BOOLEAN,
+  validation_details TEXT,
+  error_message TEXT,
+  updated_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  PRIMARY KEY (job_id, table_name)
+);
 ```
 
 Имя таблицы настраивается через `barge.migration.audit.table-name` (по умолчанию `migration_job`);
-таблица версии схемы называется `<table-name>_schema` (текущая версия схемы 2). При старте
-применяются идемпотентные обновления `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, поэтому таблица
-аудита, созданная более старой версией, остаётся рабочей. `validated` хранит результат проверки
-после загрузки, `source_scn` — снятый SCN Oracle на старте задачи. В `error_message` аудита значения
+таблица по таблицам — `<table-name>_table`, таблица версии схемы — `<table-name>_schema`
+(текущая версия схемы 3). При старте применяются идемпотентные обновления
+`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, поэтому таблица аудита, созданная более старой версией,
+остаётся рабочей. `validated` хранит результат проверки после загрузки, `source_scn` — снятый SCN
+Oracle на старте задачи, `validation_summary` — PASSED/FAILED/SKIPPED детали, `skipped_objects` —
+предупреждения планирования при ослабленном строгом покрытии. В `error_message` аудита значения
 PostgreSQL COPY редактируются, а длина ограничена 4000 символами. При
-`audit.recover-stale-jobs=true` (по умолчанию) старт помечает `RUNNING`-строки
-с `updated_at` старше `audit.stale-after` (по умолчанию 24 часа) как `FAILED`, чтобы упавший процесс
-не оставлял вечно активную задачу. Версия новее, чем поддерживает starter, даёт понятную ошибку
-вместо записи в неизвестную схему. При `bootstrap.enabled=false` создайте обе таблицы (по DDL выше с
+`audit.recover-stale-jobs=true` (по умолчанию) старт помечает `RUNNING`-строки с `updated_at` старше
+`audit.stale-after` (по умолчанию 24 часа) как `FAILED`, чтобы упавший процесс не оставлял вечно
+активную задачу; работающая задача обновляет `updated_at` каждые `audit.heartbeat-interval`
+(по умолчанию 30s). Версия новее, чем поддерживает starter, даёт понятную ошибку вместо записи в
+неизвестную схему. При `bootstrap.enabled=false` создайте три таблицы аудита (по DDL выше с
 настроенным именем) до первого запуска.
 
 ## Ожидания к схеме
@@ -903,22 +984,28 @@ Starter мигрирует **данные**. Целевые таблицы до�
 Интеграционный набор проверяет реальное поведение Oracle/PostgreSQL: матрицу типов, включая `CHAR`,
 `RAW`, `CLOB`/`BLOB`, `TIMESTAMP WITH TIME ZONE` и интервалы, параллельную загрузку диапазонов с LOB,
 порционирование, COPY, агрегированную проверку, полные контрольные суммы, канонизацию JSON, проверку
-сгенерированных столбцов, возобновление, перезапуск identity, параллельную загрузку таблиц и
-обновления схемы аудита. Образы CI — Oracle Database Free 23 и PostgreSQL 17; перед окном миграции
-проверьте выбранный драйвер ojdbc на своей версии Oracle 11g/12c/19c.
+сгенерированных столбцов, возобновление, восстановление после сбоя посреди загрузки, перезагрузку
+composite-ключей, перезапуск identity, параллельную загрузку таблиц и обновления схемы аудита.
+CI-матрица интеграции запускает Oracle Database Free 23 против PostgreSQL 16 и 17
+(`BARGE_TEST_POSTGRES_IMAGE`/`BARGE_TEST_ORACLE_IMAGE` переопределяют образы локально); перед окном
+миграции проверьте выбранный драйвер ojdbc на своей версии Oracle 11g/12c/19c. CI-джоба
+`consumer-smoke` публикует starter в `mavenLocal` и собирает временный проект-потребитель против
+опубликованного артефакта, проверяя POM, необязательные зависимости и автоконфигурацию.
 
 ## Версионирование и совместимость
 
 Проект следует Semantic Versioning. Изменения публичного API документируются в
-[CHANGELOG.md](CHANGELOG.md); релизы до 1.0 всё ещё могут содержать ломающие изменения, но каждое
-указано явно. Jar объявляет `Automatic-Module-Name: io.github.baileyseye.migration`.
+[CHANGELOG.md](CHANGELOG.md) и [`docs/public-api.md`](docs/public-api.md). Начиная с 1.0.0 публичные
+сигнатуры и дефолты конфигурации заморожены для 1.x; ломающие изменения требуют major-релиза после
+deprecation, а бинарная/исходная совместимость проверяется тестом базовой линии API. Jar объявляет
+`Automatic-Module-Name: io.github.baileyseye.migration`.
 
 ### Совместимость со Spring Boot
 
 | Spring Boot | Starter | Статус |
 |---|---|---|
-| 4.2.x | 0.3.x | Поддерживается. Собирается и тестируется с 4.2.0 / Spring Framework 7.1.0. |
-| 4.2.x | 0.2.x | Предыдущий релиз. Та же база Boot 4.2; обновитесь до 0.3.x ради исправлений по надёжности. |
+| 4.2.x | 1.0.x | Поддерживается. Собирается и тестируется с 4.2.0 / Spring Framework 7.1.0. |
+| 4.2.x | 0.3.x-0.5.x | Предыдущие релизы на той же базе Boot 4.2; обновитесь до 1.0.0 ради строгого планирования и аудита v3. |
 | 3.5.x и раньше | 0.1.x | Legacy-линия. Публичные OSS-исправления безопасности для Spring 6.2/Boot 3.5 прекращены, поэтому 0.1.x сохраняет известные CVE Spring и Actuator. |
 
 Boot 4.0/4.1 не покрыты CI. Опубликованный POM объявляет 4.2.0, поэтому используйте линию 4.2.x.
@@ -990,6 +1077,7 @@ src/main/java/io/github/baileyseye/migration
 └── job/        runner, job state, audit repository
 
 src/test/java  unit tests + Testcontainers integration test
+docs/          политика публичного API/совместимости и брендинг
 ```
 
 ## Лицензия

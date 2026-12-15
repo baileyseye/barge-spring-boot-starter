@@ -255,6 +255,8 @@ public class BargeMigrationProperties implements InitializingBean {
       "barge.migration.audit.table-name must be at most 55 characters");
     require(audit.getStaleAfter() != null && !audit.getStaleAfter().isNegative(),
       "barge.migration.audit.stale-after must be >= 0");
+    require(audit.getHeartbeatInterval() != null && !audit.getHeartbeatInterval().isNegative(),
+      "barge.migration.audit.heartbeat-interval must be >= 0");
 
     if (target.getUrl() != null && !target.getUrl().isBlank()) {
       long requiredSourceConnections = (long) tableParallelism * rangeParallelism;
@@ -939,6 +941,12 @@ public class BargeMigrationProperties implements InitializingBean {
      */
     private Duration staleAfter = Duration.ofHours(24);
 
+    /**
+     * How often a running job refreshes {@code migration_job.updated_at} while loading, validating
+     * or vacuuming. Zero disables the heartbeat. Default: 30 seconds.
+     */
+    private Duration heartbeatInterval = Duration.ofSeconds(30);
+
     public String getTableName() {
       return tableName;
     }
@@ -961,6 +969,14 @@ public class BargeMigrationProperties implements InitializingBean {
 
     public void setStaleAfter(Duration staleAfter) {
       this.staleAfter = staleAfter;
+    }
+
+    public Duration getHeartbeatInterval() {
+      return heartbeatInterval;
+    }
+
+    public void setHeartbeatInterval(Duration heartbeatInterval) {
+      this.heartbeatInterval = heartbeatInterval;
     }
   }
 

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.baileyseye.migration.config.BargeMigrationAutoConfiguration;
 import io.github.baileyseye.migration.core.exception.MigrationConfigurationException;
+import io.github.baileyseye.migration.core.exception.MigrationConflictException;
 import io.github.baileyseye.migration.core.exception.MigrationValidationException;
 import io.github.baileyseye.migration.core.model.MigrationReport;
 import io.github.baileyseye.migration.job.MigrationRunner;
@@ -38,11 +39,11 @@ class DowntimeFeaturesIT {
   private static final int SCOPED_ROWS = 10;
 
   @Container
-  static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim")
+  static final OracleContainer ORACLE = new OracleContainer(TestImages.ORACLE)
     .withStartupTimeout(Duration.ofMinutes(5));
 
   @Container
-  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
+  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(TestImages.POSTGRES);
 
   @BeforeAll
   static void prepareSchemas() throws Exception {
@@ -81,6 +82,14 @@ class DowntimeFeaturesIT {
       statement.execute("CREATE TABLE legacy_generated ("
         + "id NUMBER(10) PRIMARY KEY, value VARCHAR2(20), doubled VARCHAR2(40))");
       statement.execute("INSERT INTO legacy_generated VALUES (1, 'abc', 'WRONG')");
+      statement.execute("CREATE TABLE legacy_retry ("
+        + "id NUMBER(10) PRIMARY KEY, value VARCHAR2(20))");
+      statement.execute("INSERT INTO legacy_retry (id, value) "
+        + "SELECT LEVEL, 'r' || LEVEL FROM dual CONNECT BY LEVEL <= 10");
+      statement.execute("CREATE TABLE legacy_composite_retry ("
+        + "a NUMBER(10), b NUMBER(10), value VARCHAR2(20), PRIMARY KEY (a, b))");
+      statement.execute("INSERT INTO legacy_composite_retry (a, b, value) "
+        + "SELECT LEVEL, 1, 'c' || LEVEL FROM dual CONNECT BY LEVEL <= 5");
     }
 
     try (
@@ -100,6 +109,9 @@ class DowntimeFeaturesIT {
       statement.execute("CREATE TABLE app_json (id BIGINT PRIMARY KEY, payload JSONB)");
       statement.execute("CREATE TABLE app_generated (id BIGINT PRIMARY KEY, value TEXT,"
         + " doubled TEXT GENERATED ALWAYS AS (value || value) STORED)");
+      statement.execute("CREATE TABLE app_retry (id BIGINT PRIMARY KEY, value TEXT)");
+      statement.execute("CREATE TABLE app_composite_retry ("
+        + "a BIGINT, b BIGINT, value TEXT, PRIMARY KEY (a, b))");
     }
   }
 
@@ -114,6 +126,10 @@ class DowntimeFeaturesIT {
     jdbc.execute("TRUNCATE TABLE app_min_key");
     jdbc.execute("TRUNCATE TABLE app_json");
     jdbc.execute("TRUNCATE TABLE app_generated");
+    jdbc.execute("TRUNCATE TABLE app_retry");
+    jdbc.execute("TRUNCATE TABLE app_composite_retry");
+    jdbc.execute("DROP TRIGGER IF EXISTS trg_fail_retry ON app_retry");
+    jdbc.execute("DROP FUNCTION IF EXISTS fail_retry()");
     jdbc.execute("DROP INDEX IF EXISTS idx_app_users_name");
   }
 
@@ -281,6 +297,63 @@ class DowntimeFeaturesIT {
     assertThat(report.rowsLoaded()).isEqualTo(USER_ROWS + BULK_ROWS);
     assertThat(count("app_users")).isEqualTo(USER_ROWS);
     assertThat(count("app_bulk")).isEqualTo(BULK_ROWS);
+  }
+
+  @Test
+  void resumesARetryAfterTargetFailureMidTable() throws Exception {
+    org.springframework.jdbc.core.JdbcTemplate jdbc =
+      new org.springframework.jdbc.core.JdbcTemplate(target());
+    jdbc.execute("CREATE OR REPLACE FUNCTION fail_retry() RETURNS trigger AS $$ "
+      + "BEGIN IF NEW.id > 3 THEN RAISE EXCEPTION 'forced failure'; END IF; "
+      + "RETURN NEW; END; $$ LANGUAGE plpgsql");
+    jdbc.execute("CREATE TRIGGER trg_fail_retry BEFORE INSERT ON app_retry "
+      + "FOR EACH ROW EXECUTE FUNCTION fail_retry()");
+    Map<String, String> options = new HashMap<>();
+    options.put("barge.migration.include-tables[0]", "LEGACY_RETRY");
+    options.put("barge.migration.truncate-before-load", "true");
+    options.put("barge.migration.table-mapping.LEGACY_RETRY", "app_retry");
+    options.put("barge.migration.chunk-size", "3");
+
+    try {
+      assertThatThrownBy(() -> run(options)).isInstanceOf(RuntimeException.class);
+    } finally {
+      jdbc.execute("DROP TRIGGER IF EXISTS trg_fail_retry ON app_retry");
+      jdbc.execute("DROP FUNCTION IF EXISTS fail_retry()");
+    }
+
+    assertThat(count("app_retry")).isEqualTo(3);
+
+    options.remove("barge.migration.truncate-before-load");
+    options.put("barge.migration.resume-enabled", "true");
+
+    MigrationReport resumed = run(options);
+
+    assertThat(resumed.status()).isEqualTo("SUCCEEDED");
+    assertThat(resumed.validated()).isTrue();
+    assertThat(resumed.rowsLoaded()).isEqualTo(7);
+    assertThat(count("app_retry")).isEqualTo(10);
+  }
+
+  @Test
+  void reloadsANonResumableCompositeKeyTableOnRetry() throws Exception {
+    org.springframework.jdbc.core.JdbcTemplate jdbc =
+      new org.springframework.jdbc.core.JdbcTemplate(target());
+    jdbc.update("INSERT INTO app_composite_retry (a, b, value) VALUES (99, 1, 'stale')");
+    Map<String, String> options = new HashMap<>();
+    options.put("barge.migration.include-tables[0]", "LEGACY_COMPOSITE_RETRY");
+    options.put("barge.migration.table-mapping.LEGACY_COMPOSITE_RETRY", "app_composite_retry");
+    options.put("barge.migration.resume-enabled", "true");
+
+    assertThatThrownBy(() -> run(options))
+      .isInstanceOf(MigrationConflictException.class)
+      .hasMessageContaining("reload-non-resumable-tables");
+
+    options.put("barge.migration.reload-non-resumable-tables", "true");
+    MigrationReport report = run(options);
+
+    assertThat(report.status()).isEqualTo("SUCCEEDED");
+    assertThat(report.validated()).isTrue();
+    assertThat(count("app_composite_retry")).isEqualTo(5);
   }
 
   private MigrationReport run(Map<String, String> options) {

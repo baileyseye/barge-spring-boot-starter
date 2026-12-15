@@ -116,6 +116,10 @@ tasks.test {
   useJUnitPlatform {
     excludeTags("integration")
   }
+  systemProperty(
+    "updateApiBaseline",
+    providers.gradleProperty("updateApiBaseline").orNull ?: "false",
+  )
 }
 
 tasks.check {
@@ -239,6 +243,16 @@ val verifyPublishedMetadata = tasks.register("verifyPublishedMetadata") {
     ).forEach { artifact ->
       check(Regex("<artifactId>$artifact</artifactId>\\s*<version>[^<]+</version>").containsMatchIn(pom)) {
         "$artifact must have an explicit version in the published POM."
+      }
+    }
+    listOf("ojdbc11", "postgresql", "spring-boot-health", "micrometer-core").forEach { artifact ->
+      val dependency = Regex(
+        "<dependency>\\s*<groupId>[^<]+</groupId>\\s*<artifactId>$artifact</artifactId>.*?</dependency>",
+        RegexOption.DOT_MATCHES_ALL,
+      ).find(pom)?.value
+      check(dependency != null && dependency.contains("<optional>true</optional>")
+        && dependency.contains("<scope>provided</scope>")) {
+        "$artifact must stay optional/provided in the published POM."
       }
     }
 

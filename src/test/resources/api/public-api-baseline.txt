@@ -1,0 +1,636 @@
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationAutoConfiguration()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationFailureAnalyzer()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationHealthAutoConfiguration()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationMetricsAutoConfiguration()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationProperties$Audit()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationProperties$Bootstrap()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationProperties$Lock()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationProperties$Retry()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationProperties$RunOnStartup()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationProperties$Source()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationProperties$SourceGuard()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationProperties$Target()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationProperties()
+  CTOR public io.github.baileyseye.migration.config.BargeMigrationRuntimeHints()
+  CTOR public io.github.baileyseye.migration.config.MigrationAuditBootstrap(io.github.baileyseye.migration.job.MigrationAuditRepository)
+  CTOR public io.github.baileyseye.migration.config.MigrationAuditBootstrap(io.github.baileyseye.migration.job.MigrationAuditRepository, io.github.baileyseye.migration.config.BargeMigrationProperties)
+  CTOR public io.github.baileyseye.migration.config.MigrationStartupListener(io.github.baileyseye.migration.job.MigrationRunner, io.github.baileyseye.migration.config.BargeMigrationProperties)
+  CTOR public io.github.baileyseye.migration.core.MigrationEngine(io.github.baileyseye.migration.config.BargeMigrationProperties, io.github.baileyseye.migration.core.plan.TablePlanner, io.github.baileyseye.migration.core.reader.RowReader, io.github.baileyseye.migration.core.writer.TargetWriter, io.github.baileyseye.migration.core.validate.MigrationValidator, io.github.baileyseye.migration.job.MigrationAuditRepository, io.github.baileyseye.migration.core.retry.ChunkRetryExecutor, org.springframework.transaction.support.TransactionTemplate, io.github.baileyseye.migration.core.guard.OracleSourceGuard, io.github.baileyseye.migration.core.script.SqlScriptRunner, io.github.baileyseye.migration.core.load.RangeTableLoader)
+  CTOR public io.github.baileyseye.migration.core.exception.MigrationCancelledException(java.lang.String)
+  CTOR public io.github.baileyseye.migration.core.exception.MigrationConfigurationException(java.lang.String)
+  CTOR public io.github.baileyseye.migration.core.exception.MigrationConfigurationException(java.lang.String, java.lang.Throwable)
+  CTOR public io.github.baileyseye.migration.core.exception.MigrationConflictException(java.lang.String)
+  CTOR public io.github.baileyseye.migration.core.exception.MigrationConflictException(java.lang.String, java.lang.Throwable)
+  CTOR public io.github.baileyseye.migration.core.exception.MigrationException(java.lang.String)
+  CTOR public io.github.baileyseye.migration.core.exception.MigrationException(java.lang.String, java.lang.Throwable)
+  CTOR public io.github.baileyseye.migration.core.exception.MigrationJobNotFoundException(java.lang.String)
+  CTOR public io.github.baileyseye.migration.core.exception.MigrationValidationException(java.lang.String, java.util.List<io.github.baileyseye.migration.core.model.ValidationResult>)
+  CTOR public io.github.baileyseye.migration.core.exception.SourceAccessException(java.lang.String, java.lang.Throwable)
+  CTOR public io.github.baileyseye.migration.core.exception.TargetAccessException(java.lang.String)
+  CTOR public io.github.baileyseye.migration.core.exception.TargetAccessException(java.lang.String, java.lang.Throwable)
+  CTOR public io.github.baileyseye.migration.core.guard.OracleSourceGuard$Snapshot(long, java.lang.Long)
+  CTOR public io.github.baileyseye.migration.core.guard.OracleSourceGuard(org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.config.BargeMigrationProperties)
+  CTOR public io.github.baileyseye.migration.core.load.RangeTableLoader(io.github.baileyseye.migration.config.BargeMigrationProperties)
+  CTOR public io.github.baileyseye.migration.core.metadata.MetadataProvider$NumericRange(java.math.BigDecimal, java.math.BigDecimal)
+  CTOR public io.github.baileyseye.migration.core.metadata.OracleMetadataProvider(javax.sql.DataSource, org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.config.BargeMigrationProperties)
+  CTOR public io.github.baileyseye.migration.core.model.ColumnMetadata(java.lang.String, java.lang.String, int, int, int, boolean, java.lang.String, boolean)
+  CTOR public io.github.baileyseye.migration.core.model.ColumnMetadata(java.lang.String, java.lang.String, int, int, int, boolean, java.lang.String, boolean, boolean)
+  CTOR public io.github.baileyseye.migration.core.model.ColumnPlan(java.lang.String, java.lang.String, java.lang.String)
+  CTOR public io.github.baileyseye.migration.core.model.ColumnStatistics(long, java.lang.Long, java.math.BigDecimal, java.lang.String, java.lang.String, java.lang.Long, java.lang.Long)
+  CTOR public io.github.baileyseye.migration.core.model.MigrationReport(java.lang.String, java.lang.String, java.lang.String, java.time.Instant, java.time.Instant, long, boolean, java.util.List<io.github.baileyseye.migration.core.model.TableReport>, java.lang.String)
+  CTOR public io.github.baileyseye.migration.core.model.PrimaryKeyMetadata(java.lang.String, java.util.List<java.lang.String>)
+  CTOR public io.github.baileyseye.migration.core.model.TablePlan(java.lang.String, java.lang.String, java.util.List<io.github.baileyseye.migration.core.model.ColumnPlan>, java.lang.String, java.lang.String)
+  CTOR public io.github.baileyseye.migration.core.model.TablePlan(java.lang.String, java.lang.String, java.util.List<io.github.baileyseye.migration.core.model.ColumnPlan>, java.lang.String, java.lang.String, java.util.List<io.github.baileyseye.migration.core.model.ColumnPlan>)
+  CTOR public io.github.baileyseye.migration.core.model.TableReport(java.lang.String, long, long, java.lang.String, java.lang.String)
+  CTOR public io.github.baileyseye.migration.core.model.TableStatistics(long, java.util.Map<java.lang.String, io.github.baileyseye.migration.core.model.ColumnStatistics>)
+  CTOR public io.github.baileyseye.migration.core.model.ValidationResult(java.lang.String, long, long, java.util.List<java.lang.String>)
+  CTOR public io.github.baileyseye.migration.core.plan.TablePlanner(io.github.baileyseye.migration.core.metadata.MetadataProvider, io.github.baileyseye.migration.core.writer.TargetWriter, io.github.baileyseye.migration.config.BargeMigrationProperties)
+  CTOR public io.github.baileyseye.migration.core.reader.OracleRowReader(org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.config.BargeMigrationProperties)
+  CTOR public io.github.baileyseye.migration.core.reader.RowChunk(java.util.List<java.util.Map<java.lang.String, java.lang.Object>>, java.lang.Long)
+  CTOR public io.github.baileyseye.migration.core.retry.ChunkRetryExecutor(io.github.baileyseye.migration.config.BargeMigrationProperties)
+  CTOR public io.github.baileyseye.migration.core.script.SqlScriptRunner(org.springframework.jdbc.core.JdbcTemplate, org.springframework.transaction.support.TransactionTemplate, org.springframework.core.io.ResourceLoader)
+  CTOR public io.github.baileyseye.migration.core.type.OracleToPostgresTypeMapper()
+  CTOR public io.github.baileyseye.migration.core.validate.CompositeMigrationValidator(java.util.List<io.github.baileyseye.migration.core.validate.MigrationValidator>)
+  CTOR public io.github.baileyseye.migration.core.validate.TableChecksumReader$Result(java.lang.String, java.math.BigInteger, java.math.BigInteger)
+  CTOR public io.github.baileyseye.migration.core.validate.TableChecksumReader(org.springframework.jdbc.core.JdbcTemplate, org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.core.metadata.MetadataProvider, io.github.baileyseye.migration.core.writer.TargetWriter, io.github.baileyseye.migration.config.BargeMigrationProperties, io.github.baileyseye.migration.core.writer.CopyValueFormatter)
+  CTOR public io.github.baileyseye.migration.core.validate.TableChecksumValidator(io.github.baileyseye.migration.core.validate.TableChecksumReader)
+  CTOR public io.github.baileyseye.migration.core.validate.TableSequenceValidator(io.github.baileyseye.migration.core.writer.TargetWriter)
+  CTOR public io.github.baileyseye.migration.core.validate.TableStatisticsReader$Result(java.lang.String, io.github.baileyseye.migration.core.model.TableStatistics, io.github.baileyseye.migration.core.model.TableStatistics)
+  CTOR public io.github.baileyseye.migration.core.validate.TableStatisticsReader(org.springframework.jdbc.core.JdbcTemplate, org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.core.metadata.MetadataProvider, io.github.baileyseye.migration.core.writer.TargetWriter, io.github.baileyseye.migration.config.BargeMigrationProperties)
+  CTOR public io.github.baileyseye.migration.core.validate.TableStatisticsValidator(io.github.baileyseye.migration.core.validate.TableStatisticsReader)
+  CTOR public io.github.baileyseye.migration.core.writer.CopyValueFormatter()
+  CTOR public io.github.baileyseye.migration.core.writer.PostgresTargetWriter(javax.sql.DataSource, org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.config.BargeMigrationProperties, io.github.baileyseye.migration.core.writer.CopyValueFormatter)
+  CTOR public io.github.baileyseye.migration.health.MigrationHealthIndicator(org.springframework.jdbc.core.JdbcTemplate, org.springframework.jdbc.core.JdbcTemplate)
+  CTOR public io.github.baileyseye.migration.job.JobSnapshot(java.lang.String, java.lang.String, io.github.baileyseye.migration.core.model.JobStatus, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, int, long, java.lang.String, java.lang.Boolean, java.lang.Long, java.lang.String, java.lang.String, java.time.Instant, java.time.Instant)
+  CTOR public io.github.baileyseye.migration.job.JobSnapshot(java.lang.String, java.lang.String, io.github.baileyseye.migration.core.model.JobStatus, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, int, long, java.lang.String, java.lang.Boolean, java.lang.Long, java.time.Instant, java.time.Instant)
+  CTOR public io.github.baileyseye.migration.job.JobSnapshot(java.lang.String, java.lang.String, io.github.baileyseye.migration.core.model.JobStatus, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, int, long, java.lang.String, java.time.Instant, java.time.Instant)
+  CTOR public io.github.baileyseye.migration.job.MigrationAuditRepository$AuditRecord(java.lang.String, java.lang.String, io.github.baileyseye.migration.core.model.JobStatus, java.lang.String, java.lang.String, java.lang.Integer, int, long, java.lang.String, java.lang.Boolean, java.lang.Long, java.lang.String, java.lang.String, java.time.Instant, java.time.Instant)
+  CTOR public io.github.baileyseye.migration.job.MigrationAuditRepository$AuditRecord(java.lang.String, java.lang.String, io.github.baileyseye.migration.core.model.JobStatus, java.lang.String, java.lang.String, java.lang.Integer, int, long, java.lang.String, java.lang.Boolean, java.lang.Long, java.time.Instant, java.time.Instant)
+  CTOR public io.github.baileyseye.migration.job.MigrationAuditRepository(org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.config.BargeMigrationProperties)
+  CTOR public io.github.baileyseye.migration.job.MigrationJobState(java.lang.String, java.lang.String, java.lang.String)
+  CTOR public io.github.baileyseye.migration.job.MigrationRunner(io.github.baileyseye.migration.core.MigrationEngine, io.github.baileyseye.migration.job.MigrationAuditRepository, org.springframework.core.task.TaskExecutor, io.github.baileyseye.migration.metrics.MigrationMetrics)
+  CTOR public io.github.baileyseye.migration.metrics.MicrometerMigrationMetrics(io.micrometer.core.instrument.MeterRegistry)
+  FIELD public static final io.github.baileyseye.migration.core.model.JobStatus CANCELLED
+  FIELD public static final io.github.baileyseye.migration.core.model.JobStatus FAILED
+  FIELD public static final io.github.baileyseye.migration.core.model.JobStatus RUNNING
+  FIELD public static final io.github.baileyseye.migration.core.model.JobStatus SUCCEEDED
+  METHOD protected BargeMigrationFailureAnalyzer.analyze(java.lang.Throwable, io.github.baileyseye.migration.core.exception.MigrationConfigurationException) returns org.springframework.boot.diagnostics.FailureAnalysis
+  METHOD public AdvisoryLock.verify() returns void
+  METHOD public Audit.getHeartbeatInterval() returns java.time.Duration
+  METHOD public Audit.getStaleAfter() returns java.time.Duration
+  METHOD public Audit.getTableName() returns java.lang.String
+  METHOD public Audit.isRecoverStaleJobs() returns boolean
+  METHOD public Audit.setHeartbeatInterval(java.time.Duration) returns void
+  METHOD public Audit.setRecoverStaleJobs(boolean) returns void
+  METHOD public Audit.setStaleAfter(java.time.Duration) returns void
+  METHOD public Audit.setTableName(java.lang.String) returns void
+  METHOD public AuditRecord.currentTable() returns java.lang.String
+  METHOD public AuditRecord.error() returns java.lang.String
+  METHOD public AuditRecord.finishedAt() returns java.time.Instant
+  METHOD public AuditRecord.jobId() returns java.lang.String
+  METHOD public AuditRecord.mode() returns java.lang.String
+  METHOD public AuditRecord.requestedTable() returns java.lang.String
+  METHOD public AuditRecord.rowsLoaded() returns long
+  METHOD public AuditRecord.skippedObjects() returns java.lang.String
+  METHOD public AuditRecord.sourceScn() returns java.lang.Long
+  METHOD public AuditRecord.startedAt() returns java.time.Instant
+  METHOD public AuditRecord.status() returns io.github.baileyseye.migration.core.model.JobStatus
+  METHOD public AuditRecord.tablesCompleted() returns int
+  METHOD public AuditRecord.tablesTotal() returns java.lang.Integer
+  METHOD public AuditRecord.validated() returns java.lang.Boolean
+  METHOD public AuditRecord.validationSummary() returns java.lang.String
+  METHOD public BargeMigrationAutoConfiguration.bargeTargetDataSource(io.github.baileyseye.migration.config.BargeMigrationProperties, org.springframework.context.ApplicationContext) returns javax.sql.DataSource
+  METHOD public BargeMigrationAutoConfiguration.bargeTargetJdbcTemplate(javax.sql.DataSource) returns org.springframework.jdbc.core.JdbcTemplate
+  METHOD public BargeMigrationAutoConfiguration.bargeTargetNamedParameterJdbcTemplate(javax.sql.DataSource) returns org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
+  METHOD public BargeMigrationAutoConfiguration.bargeTargetTransactionManager(javax.sql.DataSource) returns org.springframework.transaction.PlatformTransactionManager
+  METHOD public BargeMigrationAutoConfiguration.bargeTargetTransactionTemplate(org.springframework.transaction.PlatformTransactionManager) returns org.springframework.transaction.support.TransactionTemplate
+  METHOD public BargeMigrationAutoConfiguration.chunkRetryExecutor(io.github.baileyseye.migration.config.BargeMigrationProperties) returns io.github.baileyseye.migration.core.retry.ChunkRetryExecutor
+  METHOD public BargeMigrationAutoConfiguration.copyValueFormatter() returns io.github.baileyseye.migration.core.writer.CopyValueFormatter
+  METHOD public BargeMigrationAutoConfiguration.migrationAuditBootstrap(io.github.baileyseye.migration.job.MigrationAuditRepository, io.github.baileyseye.migration.config.BargeMigrationProperties) returns io.github.baileyseye.migration.config.MigrationAuditBootstrap
+  METHOD public BargeMigrationAutoConfiguration.migrationAuditRepository(org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.config.BargeMigrationProperties) returns io.github.baileyseye.migration.job.MigrationAuditRepository
+  METHOD public BargeMigrationAutoConfiguration.migrationEngine(io.github.baileyseye.migration.config.BargeMigrationProperties, io.github.baileyseye.migration.core.plan.TablePlanner, io.github.baileyseye.migration.core.reader.RowReader, io.github.baileyseye.migration.core.writer.TargetWriter, io.github.baileyseye.migration.core.validate.MigrationValidator, io.github.baileyseye.migration.job.MigrationAuditRepository, io.github.baileyseye.migration.core.retry.ChunkRetryExecutor, org.springframework.transaction.support.TransactionTemplate, io.github.baileyseye.migration.core.guard.OracleSourceGuard, io.github.baileyseye.migration.core.script.SqlScriptRunner, io.github.baileyseye.migration.core.load.RangeTableLoader) returns io.github.baileyseye.migration.core.MigrationEngine
+  METHOD public BargeMigrationAutoConfiguration.migrationJobExecutor(io.github.baileyseye.migration.config.BargeMigrationProperties) returns org.springframework.core.task.TaskExecutor
+  METHOD public BargeMigrationAutoConfiguration.migrationRunner(io.github.baileyseye.migration.core.MigrationEngine, io.github.baileyseye.migration.job.MigrationAuditRepository, org.springframework.core.task.TaskExecutor, org.springframework.beans.factory.ObjectProvider<io.github.baileyseye.migration.metrics.MigrationMetrics>) returns io.github.baileyseye.migration.job.MigrationRunner
+  METHOD public BargeMigrationAutoConfiguration.migrationStartupListener(io.github.baileyseye.migration.job.MigrationRunner, io.github.baileyseye.migration.config.BargeMigrationProperties) returns io.github.baileyseye.migration.config.MigrationStartupListener
+  METHOD public BargeMigrationAutoConfiguration.migrationValidator(org.springframework.jdbc.core.JdbcTemplate, org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.core.metadata.MetadataProvider, io.github.baileyseye.migration.core.writer.TargetWriter, io.github.baileyseye.migration.config.BargeMigrationProperties, io.github.baileyseye.migration.core.writer.CopyValueFormatter) returns io.github.baileyseye.migration.core.validate.MigrationValidator
+  METHOD public BargeMigrationAutoConfiguration.oracleMetadataProvider(javax.sql.DataSource, org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.config.BargeMigrationProperties) returns io.github.baileyseye.migration.core.metadata.MetadataProvider
+  METHOD public BargeMigrationAutoConfiguration.oracleRowReader(org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.config.BargeMigrationProperties) returns io.github.baileyseye.migration.core.reader.RowReader
+  METHOD public BargeMigrationAutoConfiguration.oracleSourceDataSource(io.github.baileyseye.migration.config.BargeMigrationProperties) returns javax.sql.DataSource
+  METHOD public BargeMigrationAutoConfiguration.oracleSourceGuard(org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.config.BargeMigrationProperties) returns io.github.baileyseye.migration.core.guard.OracleSourceGuard
+  METHOD public BargeMigrationAutoConfiguration.oracleSourceJdbcTemplate(javax.sql.DataSource, io.github.baileyseye.migration.config.BargeMigrationProperties) returns org.springframework.jdbc.core.JdbcTemplate
+  METHOD public BargeMigrationAutoConfiguration.oracleSourceNamedParameterJdbcTemplate(javax.sql.DataSource) returns org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
+  METHOD public BargeMigrationAutoConfiguration.oracleToPostgresTypeMapper() returns io.github.baileyseye.migration.core.type.OracleToPostgresTypeMapper
+  METHOD public BargeMigrationAutoConfiguration.postgresTargetWriter(javax.sql.DataSource, org.springframework.jdbc.core.JdbcTemplate, io.github.baileyseye.migration.config.BargeMigrationProperties, io.github.baileyseye.migration.core.writer.CopyValueFormatter) returns io.github.baileyseye.migration.core.writer.TargetWriter
+  METHOD public BargeMigrationAutoConfiguration.rangeTableLoader(io.github.baileyseye.migration.config.BargeMigrationProperties) returns io.github.baileyseye.migration.core.load.RangeTableLoader
+  METHOD public BargeMigrationAutoConfiguration.sqlScriptRunner(org.springframework.jdbc.core.JdbcTemplate, org.springframework.transaction.support.TransactionTemplate, org.springframework.core.io.ResourceLoader) returns io.github.baileyseye.migration.core.script.SqlScriptRunner
+  METHOD public BargeMigrationAutoConfiguration.tablePlanner(io.github.baileyseye.migration.core.metadata.MetadataProvider, io.github.baileyseye.migration.core.writer.TargetWriter, io.github.baileyseye.migration.config.BargeMigrationProperties) returns io.github.baileyseye.migration.core.plan.TablePlanner
+  METHOD public BargeMigrationHealthAutoConfiguration.bargeMigrationHealthIndicator(org.springframework.jdbc.core.JdbcTemplate, org.springframework.jdbc.core.JdbcTemplate) returns org.springframework.boot.health.contributor.HealthIndicator
+  METHOD public BargeMigrationMetricsAutoConfiguration.migrationMetrics(org.springframework.beans.factory.ObjectProvider<io.micrometer.core.instrument.MeterRegistry>) returns io.github.baileyseye.migration.metrics.MigrationMetrics
+  METHOD public BargeMigrationProperties.afterPropertiesSet() returns void
+  METHOD public BargeMigrationProperties.getAudit() returns io.github.baileyseye.migration.config.BargeMigrationProperties$Audit
+  METHOD public BargeMigrationProperties.getBootstrap() returns io.github.baileyseye.migration.config.BargeMigrationProperties$Bootstrap
+  METHOD public BargeMigrationProperties.getChunkSize() returns int
+  METHOD public BargeMigrationProperties.getColumnMapping() returns java.util.Map<java.lang.String, java.util.Map<java.lang.String, java.lang.String>>
+  METHOD public BargeMigrationProperties.getExcludeTables() returns java.util.List<java.lang.String>
+  METHOD public BargeMigrationProperties.getFailureSql() returns java.lang.String
+  METHOD public BargeMigrationProperties.getFetchSize() returns int
+  METHOD public BargeMigrationProperties.getIncludeTables() returns java.util.List<java.lang.String>
+  METHOD public BargeMigrationProperties.getLock() returns io.github.baileyseye.migration.config.BargeMigrationProperties$Lock
+  METHOD public BargeMigrationProperties.getMaxLobPageBytes() returns long
+  METHOD public BargeMigrationProperties.getParallelism() returns int
+  METHOD public BargeMigrationProperties.getPostLoadSql() returns java.lang.String
+  METHOD public BargeMigrationProperties.getPreLoadSql() returns java.lang.String
+  METHOD public BargeMigrationProperties.getRangeLoadTimeoutSeconds() returns int
+  METHOD public BargeMigrationProperties.getRangeParallelism() returns int
+  METHOD public BargeMigrationProperties.getRetry() returns io.github.baileyseye.migration.config.BargeMigrationProperties$Retry
+  METHOD public BargeMigrationProperties.getRunOnStartup() returns io.github.baileyseye.migration.config.BargeMigrationProperties$RunOnStartup
+  METHOD public BargeMigrationProperties.getShutdownTimeoutSeconds() returns int
+  METHOD public BargeMigrationProperties.getSource() returns io.github.baileyseye.migration.config.BargeMigrationProperties$Source
+  METHOD public BargeMigrationProperties.getSourceGuard() returns io.github.baileyseye.migration.config.BargeMigrationProperties$SourceGuard
+  METHOD public BargeMigrationProperties.getTableMapping() returns java.util.Map<java.lang.String, java.lang.String>
+  METHOD public BargeMigrationProperties.getTableParallelism() returns int
+  METHOD public BargeMigrationProperties.getTarget() returns io.github.baileyseye.migration.config.BargeMigrationProperties$Target
+  METHOD public BargeMigrationProperties.isAllowLossyTypeMapping() returns boolean
+  METHOD public BargeMigrationProperties.isAllowTimestampPrecisionLoss() returns boolean
+  METHOD public BargeMigrationProperties.isAnalyzeAfterLoad() returns boolean
+  METHOD public BargeMigrationProperties.isEnabled() returns boolean
+  METHOD public BargeMigrationProperties.isFailOnEmptyPlan() returns boolean
+  METHOD public BargeMigrationProperties.isFailOnMissingTargetColumn() returns boolean
+  METHOD public BargeMigrationProperties.isFailOnMissingTargetTable() returns boolean
+  METHOD public BargeMigrationProperties.isFailOnUnmappedTargetColumn() returns boolean
+  METHOD public BargeMigrationProperties.isFailOnValidationMismatch() returns boolean
+  METHOD public BargeMigrationProperties.isReloadNonResumableTables() returns boolean
+  METHOD public BargeMigrationProperties.isResumeEnabled() returns boolean
+  METHOD public BargeMigrationProperties.isTruncateBeforeLoad() returns boolean
+  METHOD public BargeMigrationProperties.isVacuumAfterLoad() returns boolean
+  METHOD public BargeMigrationProperties.isValidateAfterLoad() returns boolean
+  METHOD public BargeMigrationProperties.isValidateChecksums() returns boolean
+  METHOD public BargeMigrationProperties.isValidateDistinctCounts() returns boolean
+  METHOD public BargeMigrationProperties.isValidateSequences() returns boolean
+  METHOD public BargeMigrationProperties.setAllowLossyTypeMapping(boolean) returns void
+  METHOD public BargeMigrationProperties.setAllowTimestampPrecisionLoss(boolean) returns void
+  METHOD public BargeMigrationProperties.setAnalyzeAfterLoad(boolean) returns void
+  METHOD public BargeMigrationProperties.setChunkSize(int) returns void
+  METHOD public BargeMigrationProperties.setColumnMapping(java.util.Map<java.lang.String, java.util.Map<java.lang.String, java.lang.String>>) returns void
+  METHOD public BargeMigrationProperties.setEnabled(boolean) returns void
+  METHOD public BargeMigrationProperties.setExcludeTables(java.util.List<java.lang.String>) returns void
+  METHOD public BargeMigrationProperties.setFailOnEmptyPlan(boolean) returns void
+  METHOD public BargeMigrationProperties.setFailOnMissingTargetColumn(boolean) returns void
+  METHOD public BargeMigrationProperties.setFailOnMissingTargetTable(boolean) returns void
+  METHOD public BargeMigrationProperties.setFailOnUnmappedTargetColumn(boolean) returns void
+  METHOD public BargeMigrationProperties.setFailOnValidationMismatch(boolean) returns void
+  METHOD public BargeMigrationProperties.setFailureSql(java.lang.String) returns void
+  METHOD public BargeMigrationProperties.setFetchSize(int) returns void
+  METHOD public BargeMigrationProperties.setIncludeTables(java.util.List<java.lang.String>) returns void
+  METHOD public BargeMigrationProperties.setMaxLobPageBytes(long) returns void
+  METHOD public BargeMigrationProperties.setParallelism(int) returns void
+  METHOD public BargeMigrationProperties.setPostLoadSql(java.lang.String) returns void
+  METHOD public BargeMigrationProperties.setPreLoadSql(java.lang.String) returns void
+  METHOD public BargeMigrationProperties.setRangeLoadTimeoutSeconds(int) returns void
+  METHOD public BargeMigrationProperties.setRangeParallelism(int) returns void
+  METHOD public BargeMigrationProperties.setReloadNonResumableTables(boolean) returns void
+  METHOD public BargeMigrationProperties.setResumeEnabled(boolean) returns void
+  METHOD public BargeMigrationProperties.setShutdownTimeoutSeconds(int) returns void
+  METHOD public BargeMigrationProperties.setTableMapping(java.util.Map<java.lang.String, java.lang.String>) returns void
+  METHOD public BargeMigrationProperties.setTableParallelism(int) returns void
+  METHOD public BargeMigrationProperties.setTruncateBeforeLoad(boolean) returns void
+  METHOD public BargeMigrationProperties.setVacuumAfterLoad(boolean) returns void
+  METHOD public BargeMigrationProperties.setValidateAfterLoad(boolean) returns void
+  METHOD public BargeMigrationProperties.setValidateChecksums(boolean) returns void
+  METHOD public BargeMigrationProperties.setValidateDistinctCounts(boolean) returns void
+  METHOD public BargeMigrationProperties.setValidateSequences(boolean) returns void
+  METHOD public BargeMigrationRuntimeHints.registerHints(org.springframework.aot.hint.RuntimeHints, java.lang.ClassLoader) returns void
+  METHOD public Bootstrap.isEnabled() returns boolean
+  METHOD public Bootstrap.setEnabled(boolean) returns void
+  METHOD public ChunkRetryExecutor.execute(java.lang.String, int, java.util.function.Supplier<T>) returns T
+  METHOD public ChunkRetryExecutor.execute(java.lang.String, java.lang.Runnable) returns void
+  METHOD public ChunkRetryExecutor.execute(java.lang.String, java.util.function.Supplier<T>) returns T
+  METHOD public ColumnMetadata.autoIncrement() returns boolean
+  METHOD public ColumnMetadata.decimalDigits() returns int
+  METHOD public ColumnMetadata.defaultValue() returns java.lang.String
+  METHOD public ColumnMetadata.generated() returns boolean
+  METHOD public ColumnMetadata.hasDefault() returns boolean
+  METHOD public ColumnMetadata.jdbcType() returns int
+  METHOD public ColumnMetadata.name() returns java.lang.String
+  METHOD public ColumnMetadata.nullable() returns boolean
+  METHOD public ColumnMetadata.size() returns int
+  METHOD public ColumnMetadata.typeName() returns java.lang.String
+  METHOD public ColumnPlan.sourceColumn() returns java.lang.String
+  METHOD public ColumnPlan.targetColumn() returns java.lang.String
+  METHOD public ColumnPlan.targetTypeName() returns java.lang.String
+  METHOD public ColumnStatistics.distinctCount() returns java.lang.Long
+  METHOD public ColumnStatistics.max() returns java.lang.String
+  METHOD public ColumnStatistics.min() returns java.lang.String
+  METHOD public ColumnStatistics.nonNull() returns long
+  METHOD public ColumnStatistics.numericSum() returns java.math.BigDecimal
+  METHOD public ColumnStatistics.totalLength() returns java.lang.Long
+  METHOD public ColumnStatistics.trueCount() returns java.lang.Long
+  METHOD public CompositeMigrationValidator.validate(java.util.List<io.github.baileyseye.migration.core.model.TablePlan>) returns java.util.List<io.github.baileyseye.migration.core.model.ValidationResult>
+  METHOD public CopyValueFormatter.format(java.lang.Object, java.lang.String) returns java.lang.String
+  METHOD public CopyValueFormatter.toJdbcValue(java.lang.Object, java.lang.String) returns java.lang.Object
+  METHOD public JobSnapshot.currentTable() returns java.lang.String
+  METHOD public JobSnapshot.error() returns java.lang.String
+  METHOD public JobSnapshot.finishedAt() returns java.time.Instant
+  METHOD public JobSnapshot.jobId() returns java.lang.String
+  METHOD public JobSnapshot.mode() returns java.lang.String
+  METHOD public JobSnapshot.phase() returns java.lang.String
+  METHOD public JobSnapshot.requestedTable() returns java.lang.String
+  METHOD public JobSnapshot.rowsLoaded() returns long
+  METHOD public JobSnapshot.skippedObjects() returns java.lang.String
+  METHOD public JobSnapshot.sourceScn() returns java.lang.Long
+  METHOD public JobSnapshot.startedAt() returns java.time.Instant
+  METHOD public JobSnapshot.status() returns io.github.baileyseye.migration.core.model.JobStatus
+  METHOD public JobSnapshot.tablesCompleted() returns int
+  METHOD public JobSnapshot.tablesTotal() returns java.lang.Integer
+  METHOD public JobSnapshot.validated() returns java.lang.Boolean
+  METHOD public JobSnapshot.validationSummary() returns java.lang.String
+  METHOD public Lock.getKey() returns long
+  METHOD public Lock.isEnabled() returns boolean
+  METHOD public Lock.setEnabled(boolean) returns void
+  METHOD public Lock.setKey(long) returns void
+  METHOD public MetadataProvider.numericRange(java.lang.String, java.lang.String) returns java.util.Optional<io.github.baileyseye.migration.core.metadata.MetadataProvider$NumericRange>
+  METHOD public MicrometerMigrationMetrics.cancelled() returns void
+  METHOD public MicrometerMigrationMetrics.failure() returns void
+  METHOD public MicrometerMigrationMetrics.success(io.github.baileyseye.migration.core.model.MigrationReport) returns void
+  METHOD public MigrationAuditBootstrap.run(org.springframework.boot.ApplicationArguments) returns void
+  METHOD public MigrationAuditRepository.cancel(java.lang.String) returns void
+  METHOD public MigrationAuditRepository.complete(java.lang.String, io.github.baileyseye.migration.core.model.MigrationReport) returns void
+  METHOD public MigrationAuditRepository.create(java.lang.String, java.lang.String, java.lang.String) returns void
+  METHOD public MigrationAuditRepository.fail(java.lang.String, java.lang.String) returns void
+  METHOD public MigrationAuditRepository.find(java.lang.String) returns java.util.Optional<io.github.baileyseye.migration.job.MigrationAuditRepository$AuditRecord>
+  METHOD public MigrationAuditRepository.listRecent(int) returns java.util.List<io.github.baileyseye.migration.job.MigrationAuditRepository$AuditRecord>
+  METHOD public MigrationAuditRepository.recordSkippedObjects(java.lang.String, java.util.List<java.lang.String>) returns void
+  METHOD public MigrationAuditRepository.recordSourceScn(java.lang.String, java.lang.Long) returns void
+  METHOD public MigrationAuditRepository.recordTable(java.lang.String, java.lang.String, io.github.baileyseye.migration.core.model.TableReport) returns void
+  METHOD public MigrationAuditRepository.recordTableFailure(java.lang.String, java.lang.String, java.lang.String, long, java.lang.String) returns void
+  METHOD public MigrationAuditRepository.recordValidation(java.lang.String, java.util.List<io.github.baileyseye.migration.core.model.ValidationResult>) returns void
+  METHOD public MigrationAuditRepository.recordValidationFailure(java.lang.String, java.lang.String) returns void
+  METHOD public MigrationAuditRepository.recordValidationSkipped(java.lang.String) returns void
+  METHOD public MigrationAuditRepository.recoverStaleJobs(java.time.Duration) returns int
+  METHOD public MigrationAuditRepository.touch(java.lang.String) returns void
+  METHOD public MigrationAuditRepository.updateProgress(java.lang.String, java.lang.String, int, int, long) returns void
+  METHOD public MigrationEngine.migrate(java.lang.String, java.lang.String, io.github.baileyseye.migration.job.MigrationJobState) returns io.github.baileyseye.migration.core.model.MigrationReport
+  METHOD public MigrationEngine.plan(java.lang.String) returns java.util.List<io.github.baileyseye.migration.core.model.TablePlan>
+  METHOD public MigrationHealthIndicator.health() returns org.springframework.boot.health.contributor.Health
+  METHOD public MigrationJobState.checkCancelled() returns void
+  METHOD public MigrationJobState.getCurrentTable() returns java.lang.String
+  METHOD public MigrationJobState.getError() returns java.lang.String
+  METHOD public MigrationJobState.getFinishedAt() returns java.time.Instant
+  METHOD public MigrationJobState.getJobId() returns java.lang.String
+  METHOD public MigrationJobState.getMode() returns java.lang.String
+  METHOD public MigrationJobState.getPhase() returns java.lang.String
+  METHOD public MigrationJobState.getRequestedTable() returns java.lang.String
+  METHOD public MigrationJobState.getRowsLoaded() returns long
+  METHOD public MigrationJobState.getStartedAt() returns java.time.Instant
+  METHOD public MigrationJobState.getStatus() returns io.github.baileyseye.migration.core.model.JobStatus
+  METHOD public MigrationJobState.getTablesCompleted() returns int
+  METHOD public MigrationJobState.getTablesTotal() returns java.lang.Integer
+  METHOD public MigrationJobState.isFinished() returns boolean
+  METHOD public MigrationJobState.phase(java.lang.String) returns void
+  METHOD public MigrationJobState.requestCancel() returns void
+  METHOD public MigrationJobState.tablesTotal(int) returns void
+  METHOD public MigrationReport.error() returns java.lang.String
+  METHOD public MigrationReport.finishedAt() returns java.time.Instant
+  METHOD public MigrationReport.jobId() returns java.lang.String
+  METHOD public MigrationReport.mode() returns java.lang.String
+  METHOD public MigrationReport.rowsLoaded() returns long
+  METHOD public MigrationReport.startedAt() returns java.time.Instant
+  METHOD public MigrationReport.status() returns java.lang.String
+  METHOD public MigrationReport.tables() returns java.util.List<io.github.baileyseye.migration.core.model.TableReport>
+  METHOD public MigrationReport.validated() returns boolean
+  METHOD public MigrationRunner.awaitActiveJobs(java.time.Duration) returns boolean
+  METHOD public MigrationRunner.cancel(java.lang.String) returns io.github.baileyseye.migration.job.JobSnapshot
+  METHOD public MigrationRunner.cancelActiveJobs() returns void
+  METHOD public MigrationRunner.getJob(java.lang.String) returns io.github.baileyseye.migration.job.JobSnapshot
+  METHOD public MigrationRunner.getStatus(java.lang.String) returns io.github.baileyseye.migration.core.model.JobStatus
+  METHOD public MigrationRunner.listJobs(int) returns java.util.List<io.github.baileyseye.migration.job.JobSnapshot>
+  METHOD public MigrationRunner.plan() returns java.util.List<io.github.baileyseye.migration.core.model.TablePlan>
+  METHOD public MigrationRunner.plan(java.lang.String) returns java.util.List<io.github.baileyseye.migration.core.model.TablePlan>
+  METHOD public MigrationRunner.run(java.lang.String) returns io.github.baileyseye.migration.core.model.MigrationReport
+  METHOD public MigrationRunner.runAll() returns io.github.baileyseye.migration.core.model.MigrationReport
+  METHOD public MigrationRunner.runAsync() returns java.lang.String
+  METHOD public MigrationRunner.runAsync(java.lang.String) returns java.lang.String
+  METHOD public MigrationStartupListener.destroy() returns void
+  METHOD public MigrationStartupListener.onApplicationEvent(org.springframework.boot.context.event.ApplicationReadyEvent) returns void
+  METHOD public MigrationValidationException.getResults() returns java.util.List<io.github.baileyseye.migration.core.model.ValidationResult>
+  METHOD public Noop.cancelled() returns void
+  METHOD public Noop.failure() returns void
+  METHOD public Noop.success(io.github.baileyseye.migration.core.model.MigrationReport) returns void
+  METHOD public NumericRange.maximum() returns java.math.BigDecimal
+  METHOD public NumericRange.minimum() returns java.math.BigDecimal
+  METHOD public OracleMetadataProvider.countRows(java.lang.String) returns long
+  METHOD public OracleMetadataProvider.listColumns(java.lang.String) returns java.util.List<io.github.baileyseye.migration.core.model.ColumnMetadata>
+  METHOD public OracleMetadataProvider.listTables() returns java.util.List<java.lang.String>
+  METHOD public OracleMetadataProvider.numericRange(java.lang.String, java.lang.String) returns java.util.Optional<io.github.baileyseye.migration.core.metadata.MetadataProvider$NumericRange>
+  METHOD public OracleMetadataProvider.primaryKey(java.lang.String) returns java.util.Optional<io.github.baileyseye.migration.core.model.PrimaryKeyMetadata>
+  METHOD public OracleRowReader.forEachChunk(java.lang.String, java.util.List<java.lang.String>, java.lang.String, java.lang.Long, int, java.util.function.Consumer<io.github.baileyseye.migration.core.reader.RowChunk>) returns void
+  METHOD public OracleRowReader.maxKey(java.lang.String, java.lang.String) returns java.util.OptionalLong
+  METHOD public OracleRowReader.minKey(java.lang.String, java.lang.String) returns java.util.OptionalLong
+  METHOD public OracleRowReader.readPage(java.lang.String, java.util.List<java.lang.String>, java.lang.String, java.lang.Long, long, int) returns java.util.List<java.util.Map<java.lang.String, java.lang.Object>>
+  METHOD public OracleRowReader.readPage(java.lang.String, java.util.List<java.lang.String>, java.lang.String, long, long, int) returns java.util.List<java.util.Map<java.lang.String, java.lang.Object>>
+  METHOD public OracleSourceGuard.capture() returns io.github.baileyseye.migration.core.guard.OracleSourceGuard$Snapshot
+  METHOD public OracleSourceGuard.verify(io.github.baileyseye.migration.core.guard.OracleSourceGuard$Snapshot) returns void
+  METHOD public OracleToPostgresTypeMapper.map(io.github.baileyseye.migration.core.model.ColumnMetadata) returns java.lang.String
+  METHOD public OracleToPostgresTypeMapper.map(java.lang.String, int, int, int) returns java.lang.String
+  METHOD public PostgresTargetWriter.analyze(java.lang.String) returns void
+  METHOD public PostgresTargetWriter.countKeysBetween(java.lang.String, java.lang.String, java.lang.Long, long) returns java.util.OptionalLong
+  METHOD public PostgresTargetWriter.countRows(java.lang.String) returns long
+  METHOD public PostgresTargetWriter.isEmpty(java.lang.String) returns boolean
+  METHOD public PostgresTargetWriter.listColumns(java.lang.String) returns java.util.List<io.github.baileyseye.migration.core.model.ColumnMetadata>
+  METHOD public PostgresTargetWriter.listTables() returns java.util.List<java.lang.String>
+  METHOD public PostgresTargetWriter.maxKey(java.lang.String, java.lang.String) returns java.util.OptionalLong
+  METHOD public PostgresTargetWriter.maxKeyBetween(java.lang.String, java.lang.String, long, long) returns java.util.OptionalLong
+  METHOD public PostgresTargetWriter.primaryKey(java.lang.String) returns java.util.Optional<io.github.baileyseye.migration.core.model.PrimaryKeyMetadata>
+  METHOD public PostgresTargetWriter.referencedTables(java.lang.String) returns java.util.List<java.lang.String>
+  METHOD public PostgresTargetWriter.restartSequences(java.lang.String) returns void
+  METHOD public PostgresTargetWriter.sequenceLastValues(java.lang.String) returns java.util.Map<java.lang.String, java.lang.Long>
+  METHOD public PostgresTargetWriter.supportsChunkReconciliation() returns boolean
+  METHOD public PostgresTargetWriter.supportsRangeResume() returns boolean
+  METHOD public PostgresTargetWriter.truncate(java.util.List<java.lang.String>) returns void
+  METHOD public PostgresTargetWriter.tryLock(long) returns io.github.baileyseye.migration.core.writer.TargetWriter$AdvisoryLock
+  METHOD public PostgresTargetWriter.vacuum(java.lang.String) returns void
+  METHOD public PostgresTargetWriter.write(io.github.baileyseye.migration.core.model.TablePlan, java.util.List<java.util.Map<java.lang.String, java.lang.Object>>) returns long
+  METHOD public PrimaryKeyMetadata.columns() returns java.util.List<java.lang.String>
+  METHOD public PrimaryKeyMetadata.name() returns java.lang.String
+  METHOD public PrimaryKeyMetadata.singleColumn() returns boolean
+  METHOD public RangeRowReader.readPage(java.lang.String, java.util.List<java.lang.String>, java.lang.String, java.lang.Long, long, int) returns java.util.List<java.util.Map<java.lang.String, java.lang.Object>>
+  METHOD public RangeTableLoader.isShutdownTimedOut() returns boolean
+  METHOD public RangeTableLoader.load(java.lang.String, io.github.baileyseye.migration.core.model.TablePlan, long, io.github.baileyseye.migration.core.reader.RangeRowReader, io.github.baileyseye.migration.core.writer.TargetWriter, io.github.baileyseye.migration.core.retry.ChunkRetryExecutor, org.springframework.transaction.support.TransactionTemplate, io.github.baileyseye.migration.job.MigrationJobState, io.github.baileyseye.migration.job.MigrationAuditRepository, io.github.baileyseye.migration.core.writer.TargetWriter$AdvisoryLock) returns long
+  METHOD public RangeTableLoader.markShutdownTimedOut() returns void
+  METHOD public RangeTableLoader.resetShutdownTimeout() returns void
+  METHOD public Result.source() returns io.github.baileyseye.migration.core.model.TableStatistics
+  METHOD public Result.sourceChecksum() returns java.math.BigInteger
+  METHOD public Result.table() returns java.lang.String
+  METHOD public Result.table() returns java.lang.String
+  METHOD public Result.target() returns io.github.baileyseye.migration.core.model.TableStatistics
+  METHOD public Result.targetChecksum() returns java.math.BigInteger
+  METHOD public Retry.getInitialBackoff() returns java.time.Duration
+  METHOD public Retry.getMaxAttempts() returns int
+  METHOD public Retry.getMaxBackoff() returns java.time.Duration
+  METHOD public Retry.setInitialBackoff(java.time.Duration) returns void
+  METHOD public Retry.setMaxAttempts(int) returns void
+  METHOD public Retry.setMaxBackoff(java.time.Duration) returns void
+  METHOD public RowChunk.lastKey() returns java.lang.Long
+  METHOD public RowChunk.rows() returns java.util.List<java.util.Map<java.lang.String, java.lang.Object>>
+  METHOD public RunOnStartup.getTable() returns java.lang.String
+  METHOD public RunOnStartup.isEnabled() returns boolean
+  METHOD public RunOnStartup.isExitAfterCompletion() returns boolean
+  METHOD public RunOnStartup.setEnabled(boolean) returns void
+  METHOD public RunOnStartup.setExitAfterCompletion(boolean) returns void
+  METHOD public RunOnStartup.setTable(java.lang.String) returns void
+  METHOD public Snapshot.activeSessions() returns long
+  METHOD public Snapshot.scn() returns java.lang.Long
+  METHOD public Source.getConnectionTimeout() returns long
+  METHOD public Source.getDriverClassName() returns java.lang.String
+  METHOD public Source.getMaxPoolSize() returns int
+  METHOD public Source.getMinIdle() returns int
+  METHOD public Source.getPassword() returns java.lang.String
+  METHOD public Source.getSchema() returns java.lang.String
+  METHOD public Source.getUrl() returns java.lang.String
+  METHOD public Source.getUsername() returns java.lang.String
+  METHOD public Source.setConnectionTimeout(long) returns void
+  METHOD public Source.setDriverClassName(java.lang.String) returns void
+  METHOD public Source.setMaxPoolSize(int) returns void
+  METHOD public Source.setMinIdle(int) returns void
+  METHOD public Source.setPassword(java.lang.String) returns void
+  METHOD public Source.setSchema(java.lang.String) returns void
+  METHOD public Source.setUrl(java.lang.String) returns void
+  METHOD public Source.setUsername(java.lang.String) returns void
+  METHOD public SourceGuard.isCaptureScn() returns boolean
+  METHOD public SourceGuard.isEnabled() returns boolean
+  METHOD public SourceGuard.isFailOnScnChange() returns boolean
+  METHOD public SourceGuard.isRequireIdle() returns boolean
+  METHOD public SourceGuard.isRequireScn() returns boolean
+  METHOD public SourceGuard.setCaptureScn(boolean) returns void
+  METHOD public SourceGuard.setEnabled(boolean) returns void
+  METHOD public SourceGuard.setFailOnScnChange(boolean) returns void
+  METHOD public SourceGuard.setRequireIdle(boolean) returns void
+  METHOD public SourceGuard.setRequireScn(boolean) returns void
+  METHOD public SqlScriptRunner.runFailure(java.lang.String) returns void
+  METHOD public SqlScriptRunner.runPostLoad(java.lang.String) returns void
+  METHOD public SqlScriptRunner.runPreLoad(java.lang.String) returns void
+  METHOD public TableChecksumReader.read(io.github.baileyseye.migration.core.model.TablePlan) returns io.github.baileyseye.migration.core.validate.TableChecksumReader$Result
+  METHOD public TableChecksumValidator.validate(java.util.List<io.github.baileyseye.migration.core.model.TablePlan>) returns java.util.List<io.github.baileyseye.migration.core.model.ValidationResult>
+  METHOD public TablePlan.columns() returns java.util.List<io.github.baileyseye.migration.core.model.ColumnPlan>
+  METHOD public TablePlan.keyset() returns boolean
+  METHOD public TablePlan.sourceColumns() returns java.util.List<java.lang.String>
+  METHOD public TablePlan.sourceKeyColumn() returns java.lang.String
+  METHOD public TablePlan.sourceTable() returns java.lang.String
+  METHOD public TablePlan.targetColumns() returns java.util.List<java.lang.String>
+  METHOD public TablePlan.targetKeyColumn() returns java.lang.String
+  METHOD public TablePlan.targetTable() returns java.lang.String
+  METHOD public TablePlan.validationColumns() returns java.util.List<io.github.baileyseye.migration.core.model.ColumnPlan>
+  METHOD public TablePlan.validationOnlyColumns() returns java.util.List<io.github.baileyseye.migration.core.model.ColumnPlan>
+  METHOD public TablePlanner.buildPlanBatches(java.lang.String) returns java.util.List<java.util.List<io.github.baileyseye.migration.core.model.TablePlan>>
+  METHOD public TablePlanner.buildPlans(java.lang.String) returns java.util.List<io.github.baileyseye.migration.core.model.TablePlan>
+  METHOD public TablePlanner.drainPlanningNotes() returns java.util.List<java.lang.String>
+  METHOD public TableReport.durationMillis() returns long
+  METHOD public TableReport.error() returns java.lang.String
+  METHOD public TableReport.rowsLoaded() returns long
+  METHOD public TableReport.status() returns java.lang.String
+  METHOD public TableReport.table() returns java.lang.String
+  METHOD public TableSequenceValidator.validate(java.util.List<io.github.baileyseye.migration.core.model.TablePlan>) returns java.util.List<io.github.baileyseye.migration.core.model.ValidationResult>
+  METHOD public TableStatistics.columns() returns java.util.Map<java.lang.String, io.github.baileyseye.migration.core.model.ColumnStatistics>
+  METHOD public TableStatistics.rows() returns long
+  METHOD public TableStatisticsReader.read(io.github.baileyseye.migration.core.model.TablePlan) returns io.github.baileyseye.migration.core.validate.TableStatisticsReader$Result
+  METHOD public TableStatisticsValidator.validate(java.util.List<io.github.baileyseye.migration.core.model.TablePlan>) returns java.util.List<io.github.baileyseye.migration.core.model.ValidationResult>
+  METHOD public Target.getConnectionTimeout() returns long
+  METHOD public Target.getDatasourceBeanName() returns java.lang.String
+  METHOD public Target.getDriverClassName() returns java.lang.String
+  METHOD public Target.getMaxPoolSize() returns int
+  METHOD public Target.getMinIdle() returns int
+  METHOD public Target.getPassword() returns java.lang.String
+  METHOD public Target.getSchema() returns java.lang.String
+  METHOD public Target.getUrl() returns java.lang.String
+  METHOD public Target.getUsername() returns java.lang.String
+  METHOD public Target.setConnectionTimeout(long) returns void
+  METHOD public Target.setDatasourceBeanName(java.lang.String) returns void
+  METHOD public Target.setDriverClassName(java.lang.String) returns void
+  METHOD public Target.setMaxPoolSize(int) returns void
+  METHOD public Target.setMinIdle(int) returns void
+  METHOD public Target.setPassword(java.lang.String) returns void
+  METHOD public Target.setSchema(java.lang.String) returns void
+  METHOD public Target.setUrl(java.lang.String) returns void
+  METHOD public Target.setUsername(java.lang.String) returns void
+  METHOD public TargetWriter.countKeysBetween(java.lang.String, java.lang.String, java.lang.Long, long) returns java.util.OptionalLong
+  METHOD public TargetWriter.maxKeyBetween(java.lang.String, java.lang.String, long, long) returns java.util.OptionalLong
+  METHOD public TargetWriter.sequenceLastValues(java.lang.String) returns java.util.Map<java.lang.String, java.lang.Long>
+  METHOD public TargetWriter.supportsChunkReconciliation() returns boolean
+  METHOD public TargetWriter.supportsRangeResume() returns boolean
+  METHOD public TargetWriter.vacuum(java.lang.String) returns void
+  METHOD public ValidationResult.differences() returns java.util.List<java.lang.String>
+  METHOD public ValidationResult.matches() returns boolean
+  METHOD public ValidationResult.sourceRows() returns long
+  METHOD public ValidationResult.table() returns java.lang.String
+  METHOD public ValidationResult.targetRows() returns long
+  METHOD public abstract AdvisoryLock.close() returns void
+  METHOD public abstract MetadataProvider.countRows(java.lang.String) returns long
+  METHOD public abstract MetadataProvider.listColumns(java.lang.String) returns java.util.List<io.github.baileyseye.migration.core.model.ColumnMetadata>
+  METHOD public abstract MetadataProvider.listTables() returns java.util.List<java.lang.String>
+  METHOD public abstract MetadataProvider.primaryKey(java.lang.String) returns java.util.Optional<io.github.baileyseye.migration.core.model.PrimaryKeyMetadata>
+  METHOD public abstract MigrationMetrics.cancelled() returns void
+  METHOD public abstract MigrationMetrics.failure() returns void
+  METHOD public abstract MigrationMetrics.success(io.github.baileyseye.migration.core.model.MigrationReport) returns void
+  METHOD public abstract MigrationValidator.validate(java.util.List<io.github.baileyseye.migration.core.model.TablePlan>) returns java.util.List<io.github.baileyseye.migration.core.model.ValidationResult>
+  METHOD public abstract RangeRowReader.maxKey(java.lang.String, java.lang.String) returns java.util.OptionalLong
+  METHOD public abstract RangeRowReader.minKey(java.lang.String, java.lang.String) returns java.util.OptionalLong
+  METHOD public abstract RangeRowReader.readPage(java.lang.String, java.util.List<java.lang.String>, java.lang.String, long, long, int) returns java.util.List<java.util.Map<java.lang.String, java.lang.Object>>
+  METHOD public abstract RowReader.forEachChunk(java.lang.String, java.util.List<java.lang.String>, java.lang.String, java.lang.Long, int, java.util.function.Consumer<io.github.baileyseye.migration.core.reader.RowChunk>) returns void
+  METHOD public abstract TargetWriter.analyze(java.lang.String) returns void
+  METHOD public abstract TargetWriter.countRows(java.lang.String) returns long
+  METHOD public abstract TargetWriter.isEmpty(java.lang.String) returns boolean
+  METHOD public abstract TargetWriter.listColumns(java.lang.String) returns java.util.List<io.github.baileyseye.migration.core.model.ColumnMetadata>
+  METHOD public abstract TargetWriter.listTables() returns java.util.List<java.lang.String>
+  METHOD public abstract TargetWriter.maxKey(java.lang.String, java.lang.String) returns java.util.OptionalLong
+  METHOD public abstract TargetWriter.primaryKey(java.lang.String) returns java.util.Optional<io.github.baileyseye.migration.core.model.PrimaryKeyMetadata>
+  METHOD public abstract TargetWriter.referencedTables(java.lang.String) returns java.util.List<java.lang.String>
+  METHOD public abstract TargetWriter.restartSequences(java.lang.String) returns void
+  METHOD public abstract TargetWriter.truncate(java.util.List<java.lang.String>) returns void
+  METHOD public abstract TargetWriter.tryLock(long) returns io.github.baileyseye.migration.core.writer.TargetWriter$AdvisoryLock
+  METHOD public abstract TargetWriter.write(io.github.baileyseye.migration.core.model.TablePlan, java.util.List<java.util.Map<java.lang.String, java.lang.Object>>) returns long
+  METHOD public final AuditRecord.equals(java.lang.Object) returns boolean
+  METHOD public final AuditRecord.hashCode() returns int
+  METHOD public final AuditRecord.toString() returns java.lang.String
+  METHOD public final ColumnMetadata.equals(java.lang.Object) returns boolean
+  METHOD public final ColumnMetadata.hashCode() returns int
+  METHOD public final ColumnMetadata.toString() returns java.lang.String
+  METHOD public final ColumnPlan.equals(java.lang.Object) returns boolean
+  METHOD public final ColumnPlan.hashCode() returns int
+  METHOD public final ColumnPlan.toString() returns java.lang.String
+  METHOD public final ColumnStatistics.equals(java.lang.Object) returns boolean
+  METHOD public final ColumnStatistics.hashCode() returns int
+  METHOD public final ColumnStatistics.toString() returns java.lang.String
+  METHOD public final JobSnapshot.equals(java.lang.Object) returns boolean
+  METHOD public final JobSnapshot.hashCode() returns int
+  METHOD public final JobSnapshot.toString() returns java.lang.String
+  METHOD public final MigrationReport.equals(java.lang.Object) returns boolean
+  METHOD public final MigrationReport.hashCode() returns int
+  METHOD public final MigrationReport.toString() returns java.lang.String
+  METHOD public final NumericRange.equals(java.lang.Object) returns boolean
+  METHOD public final NumericRange.hashCode() returns int
+  METHOD public final NumericRange.toString() returns java.lang.String
+  METHOD public final PrimaryKeyMetadata.equals(java.lang.Object) returns boolean
+  METHOD public final PrimaryKeyMetadata.hashCode() returns int
+  METHOD public final PrimaryKeyMetadata.toString() returns java.lang.String
+  METHOD public final Result.equals(java.lang.Object) returns boolean
+  METHOD public final Result.equals(java.lang.Object) returns boolean
+  METHOD public final Result.hashCode() returns int
+  METHOD public final Result.hashCode() returns int
+  METHOD public final Result.toString() returns java.lang.String
+  METHOD public final Result.toString() returns java.lang.String
+  METHOD public final RowChunk.equals(java.lang.Object) returns boolean
+  METHOD public final RowChunk.hashCode() returns int
+  METHOD public final RowChunk.toString() returns java.lang.String
+  METHOD public final Snapshot.equals(java.lang.Object) returns boolean
+  METHOD public final Snapshot.hashCode() returns int
+  METHOD public final Snapshot.toString() returns java.lang.String
+  METHOD public final TablePlan.equals(java.lang.Object) returns boolean
+  METHOD public final TablePlan.hashCode() returns int
+  METHOD public final TablePlan.toString() returns java.lang.String
+  METHOD public final TableReport.equals(java.lang.Object) returns boolean
+  METHOD public final TableReport.hashCode() returns int
+  METHOD public final TableReport.toString() returns java.lang.String
+  METHOD public final TableStatistics.equals(java.lang.Object) returns boolean
+  METHOD public final TableStatistics.hashCode() returns int
+  METHOD public final TableStatistics.toString() returns java.lang.String
+  METHOD public final ValidationResult.equals(java.lang.Object) returns boolean
+  METHOD public final ValidationResult.hashCode() returns int
+  METHOD public final ValidationResult.toString() returns java.lang.String
+  METHOD public static JdbcTableMetadataReader.readColumns(java.sql.Connection, java.lang.String, java.lang.String) returns java.util.List<io.github.baileyseye.migration.core.model.ColumnMetadata> throws java.sql.SQLException
+  METHOD public static JdbcTableMetadataReader.readColumns(java.sql.Connection, java.lang.String, java.lang.String, boolean) returns java.util.List<io.github.baileyseye.migration.core.model.ColumnMetadata> throws java.sql.SQLException
+  METHOD public static JdbcTableMetadataReader.readPrimaryKey(java.sql.Connection, java.lang.String, java.lang.String) returns java.util.Optional<io.github.baileyseye.migration.core.model.PrimaryKeyMetadata> throws java.sql.SQLException
+  METHOD public static JdbcTableMetadataReader.readReferencedTables(java.sql.Connection, java.lang.String, java.lang.String) returns java.util.List<java.lang.String> throws java.sql.SQLException
+  METHOD public static JdbcTableMetadataReader.readTableNames(java.sql.Connection, java.lang.String, java.lang.String) returns java.util.List<java.lang.String> throws java.sql.SQLException
+  METHOD public static JobSnapshot.of(io.github.baileyseye.migration.job.MigrationAuditRepository$AuditRecord) returns io.github.baileyseye.migration.job.JobSnapshot
+  METHOD public static JobSnapshot.of(io.github.baileyseye.migration.job.MigrationJobState) returns io.github.baileyseye.migration.job.JobSnapshot
+  METHOD public static JobStatus.valueOf(java.lang.String) returns io.github.baileyseye.migration.core.model.JobStatus
+  METHOD public static JobStatus.values() returns io.github.baileyseye.migration.core.model.JobStatus[]
+  METHOD public static JsonCanonicalizer.canonicalize(java.lang.String) returns java.lang.String
+  METHOD public static MigrationMetrics.noop() returns io.github.baileyseye.migration.metrics.MigrationMetrics
+  METHOD public static TableReport.failed(java.lang.String, long, long, java.lang.String) returns io.github.baileyseye.migration.core.model.TableReport
+  METHOD public static TableReport.succeeded(java.lang.String, long, long) returns io.github.baileyseye.migration.core.model.TableReport
+  METHOD public static TemporalValues.roundToMicros(java.time.Instant) returns java.time.Instant
+  METHOD public static TemporalValues.roundToMicros(java.time.LocalDateTime) returns java.time.LocalDateTime
+  METHOD public static transient JdbcTableMetadataReader.readTableNames(java.sql.Connection, java.lang.String, java.lang.String, java.lang.String[]) returns java.util.List<java.lang.String> throws java.sql.SQLException
+  METHOD public static transient ReflectionMethods.find(java.lang.Class<?>, java.lang.String, java.lang.Class<?>[]) returns java.lang.reflect.Method
+  METHOD public synchronized MigrationAuditRepository.ensureTable() returns void
+  METHOD public synchronized MigrationJobState.cancel() returns void
+  METHOD public synchronized MigrationJobState.complete() returns void
+  METHOD public synchronized MigrationJobState.fail(java.lang.Throwable) returns void
+  METHOD public synchronized MigrationJobState.progress(java.lang.String, long) returns void
+  METHOD public synchronized MigrationJobState.tableCompleted() returns void
+TYPE io.github.baileyseye.migration.config.BargeMigrationAutoConfiguration class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationFailureAnalyzer class public extends org.springframework.boot.diagnostics.AbstractFailureAnalyzer
+TYPE io.github.baileyseye.migration.config.BargeMigrationHealthAutoConfiguration class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationMetricsAutoConfiguration class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationProperties class public extends java.lang.Object implements org.springframework.beans.factory.InitializingBean
+TYPE io.github.baileyseye.migration.config.BargeMigrationProperties$Audit class public static extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationProperties$Bootstrap class public static extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationProperties$Lock class public static extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationProperties$Retry class public static extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationProperties$RunOnStartup class public static extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationProperties$Source class public static extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationProperties$SourceGuard class public static extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationProperties$Target class public static extends java.lang.Object
+TYPE io.github.baileyseye.migration.config.BargeMigrationRuntimeHints class public extends java.lang.Object implements org.springframework.aot.hint.RuntimeHintsRegistrar
+TYPE io.github.baileyseye.migration.config.MigrationAuditBootstrap class public extends java.lang.Object implements org.springframework.boot.ApplicationRunner
+TYPE io.github.baileyseye.migration.config.MigrationStartupListener class public extends java.lang.Object implements org.springframework.context.ApplicationListener<org.springframework.boot.context.event.ApplicationReadyEvent>, org.springframework.beans.factory.DisposableBean
+TYPE io.github.baileyseye.migration.core.MigrationEngine class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.exception.MigrationCancelledException class public extends io.github.baileyseye.migration.core.exception.MigrationException
+TYPE io.github.baileyseye.migration.core.exception.MigrationConfigurationException class public extends io.github.baileyseye.migration.core.exception.MigrationException
+TYPE io.github.baileyseye.migration.core.exception.MigrationConflictException class public extends io.github.baileyseye.migration.core.exception.MigrationException
+TYPE io.github.baileyseye.migration.core.exception.MigrationException class public extends java.lang.RuntimeException
+TYPE io.github.baileyseye.migration.core.exception.MigrationJobNotFoundException class public extends io.github.baileyseye.migration.core.exception.MigrationException
+TYPE io.github.baileyseye.migration.core.exception.MigrationValidationException class public extends io.github.baileyseye.migration.core.exception.MigrationException
+TYPE io.github.baileyseye.migration.core.exception.SourceAccessException class public extends io.github.baileyseye.migration.core.exception.MigrationException
+TYPE io.github.baileyseye.migration.core.exception.TargetAccessException class public extends io.github.baileyseye.migration.core.exception.MigrationException
+TYPE io.github.baileyseye.migration.core.guard.OracleSourceGuard class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.guard.OracleSourceGuard$Snapshot record public static final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.load.RangeTableLoader class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.metadata.JdbcTableMetadataReader class public final extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.metadata.MetadataProvider interface public abstract interface
+TYPE io.github.baileyseye.migration.core.metadata.MetadataProvider$NumericRange record public static final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.metadata.OracleMetadataProvider class public extends java.lang.Object implements io.github.baileyseye.migration.core.metadata.MetadataProvider
+TYPE io.github.baileyseye.migration.core.model.ColumnMetadata record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.model.ColumnPlan record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.model.ColumnStatistics record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.model.JobStatus enum public final extends java.lang.Enum
+TYPE io.github.baileyseye.migration.core.model.MigrationReport record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.model.PrimaryKeyMetadata record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.model.TablePlan record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.model.TableReport record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.model.TableStatistics record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.model.ValidationResult record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.plan.TablePlanner class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.reader.OracleRowReader class public extends java.lang.Object implements io.github.baileyseye.migration.core.reader.RangeRowReader
+TYPE io.github.baileyseye.migration.core.reader.RangeRowReader interface public abstract interface implements io.github.baileyseye.migration.core.reader.RowReader
+TYPE io.github.baileyseye.migration.core.reader.RowChunk record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.reader.RowReader interface public abstract interface
+TYPE io.github.baileyseye.migration.core.retry.ChunkRetryExecutor class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.script.SqlScriptRunner class public final extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.type.OracleToPostgresTypeMapper class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.util.JsonCanonicalizer class public final extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.util.ReflectionMethods class public final extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.util.TemporalValues class public final extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.validate.CompositeMigrationValidator class public extends java.lang.Object implements io.github.baileyseye.migration.core.validate.MigrationValidator
+TYPE io.github.baileyseye.migration.core.validate.MigrationValidator interface public abstract interface
+TYPE io.github.baileyseye.migration.core.validate.TableChecksumReader class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.validate.TableChecksumReader$Result record public static final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.validate.TableChecksumValidator class public extends java.lang.Object implements io.github.baileyseye.migration.core.validate.MigrationValidator
+TYPE io.github.baileyseye.migration.core.validate.TableSequenceValidator class public extends java.lang.Object implements io.github.baileyseye.migration.core.validate.MigrationValidator
+TYPE io.github.baileyseye.migration.core.validate.TableStatisticsReader class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.validate.TableStatisticsReader$Result record public static final extends java.lang.Record
+TYPE io.github.baileyseye.migration.core.validate.TableStatisticsValidator class public extends java.lang.Object implements io.github.baileyseye.migration.core.validate.MigrationValidator
+TYPE io.github.baileyseye.migration.core.writer.CopyValueFormatter class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.core.writer.PostgresTargetWriter class public extends java.lang.Object implements io.github.baileyseye.migration.core.writer.TargetWriter
+TYPE io.github.baileyseye.migration.core.writer.TargetWriter interface public abstract interface
+TYPE io.github.baileyseye.migration.core.writer.TargetWriter$AdvisoryLock interface public abstract static interface implements java.lang.AutoCloseable
+TYPE io.github.baileyseye.migration.health.MigrationHealthIndicator class public extends java.lang.Object implements org.springframework.boot.health.contributor.HealthIndicator
+TYPE io.github.baileyseye.migration.job.JobSnapshot record public final extends java.lang.Record
+TYPE io.github.baileyseye.migration.job.MigrationAuditRepository class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.job.MigrationAuditRepository$AuditRecord record public static final extends java.lang.Record
+TYPE io.github.baileyseye.migration.job.MigrationJobState class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.job.MigrationRunner class public extends java.lang.Object
+TYPE io.github.baileyseye.migration.metrics.MicrometerMigrationMetrics class public extends java.lang.Object implements io.github.baileyseye.migration.metrics.MigrationMetrics
+TYPE io.github.baileyseye.migration.metrics.MigrationMetrics interface public abstract interface
+TYPE io.github.baileyseye.migration.metrics.MigrationMetrics$Noop class public static final extends java.lang.Object implements io.github.baileyseye.migration.metrics.MigrationMetrics

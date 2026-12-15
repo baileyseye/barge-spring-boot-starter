@@ -119,6 +119,8 @@ class TablePlannerTest {
       assertThat(plan.columns()).extracting("sourceColumn").containsExactly("ID");
       assertThat(plan.columns()).extracting("targetColumn").containsExactly("id");
     });
+    assertThat(planner.drainPlanningNotes())
+      .anyMatch(note -> note.contains("OLD_COLUMN") && note.contains("skipped"));
   }
 
   @Test

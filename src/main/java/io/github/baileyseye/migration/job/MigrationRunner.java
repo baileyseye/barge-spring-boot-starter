@@ -59,12 +59,18 @@ public class MigrationRunner {
   /**
    * Builds the migration plan for all eligible tables without reading rows or writing to the
    * target. Use it as a pre-window dry run for coverage and type validation.
+   *
+   * @since 1.0.0
    */
   public List<TablePlan> plan() {
     return engine.plan(null);
   }
 
-  /** Builds the migration plan for one table without reading rows or writing to the target. */
+  /**
+   * Builds the migration plan for one table without reading rows or writing to the target.
+   *
+   * @since 1.0.0
+   */
   public List<TablePlan> plan(String table) {
     return engine.plan(requireTable(table));
   }

@@ -50,6 +50,8 @@ class BargeMigrationPropertiesTest {
     assertThat(properties.getAudit().getTableName()).isEqualTo("migration_job");
     assertThat(properties.getAudit().isRecoverStaleJobs()).isTrue();
     assertThat(properties.getAudit().getStaleAfter()).isEqualTo(java.time.Duration.ofHours(24));
+    assertThat(properties.getAudit().getHeartbeatInterval())
+      .isEqualTo(java.time.Duration.ofSeconds(30));
     assertThat(properties.getLock().isEnabled()).isTrue();
     assertThat(properties.getRunOnStartup().isEnabled()).isFalse();
   }
@@ -113,6 +115,16 @@ class BargeMigrationPropertiesTest {
     assertThatThrownBy(properties::afterPropertiesSet)
       .isInstanceOf(MigrationConfigurationException.class)
       .hasMessageContaining("max-lob-page-bytes");
+  }
+
+  @Test
+  void rejectsNegativeHeartbeatInterval() {
+    BargeMigrationProperties properties = new BargeMigrationProperties();
+    properties.getAudit().setHeartbeatInterval(java.time.Duration.ofSeconds(-1));
+
+    assertThatThrownBy(properties::afterPropertiesSet)
+      .isInstanceOf(MigrationConfigurationException.class)
+      .hasMessageContaining("heartbeat-interval");
   }
 
   @Test

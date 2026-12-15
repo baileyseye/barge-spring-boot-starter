@@ -515,7 +515,12 @@ public class PostgresTargetWriter implements TargetWriter {
 
       try {
         if (connection != null && connection.isValid(1)) {
-          return;
+          if (isLockHeld(connection, key)) {
+            return;
+          }
+
+          log.warn("Advisory-lock connection is alive but lock key {} is no longer held; "
+            + "reconnecting", key);
         }
       } catch (SQLException exception) {
         log.debug("Advisory-lock connection is no longer valid; reconnecting", exception);
@@ -533,6 +538,23 @@ public class PostgresTargetWriter implements TargetWriter {
       closed = true;
       unlock(connection, key);
       connection = null;
+    }
+
+    private boolean isLockHeld(Connection connection, long lockKey) throws SQLException {
+      long high = lockKey >>> 32;
+      long low = lockKey & 0xFFFFFFFFL;
+      String sql = "SELECT EXISTS (SELECT 1 FROM pg_locks"
+        + " WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted"
+        + " AND objsubid = 1 AND classid::bigint = ? AND objid::bigint = ?)";
+
+      try (PreparedStatement statement = connection.prepareStatement(sql)) {
+        statement.setLong(1, high);
+        statement.setLong(2, low);
+
+        try (ResultSet resultSet = statement.executeQuery()) {
+          return resultSet.next() && resultSet.getBoolean(1);
+        }
+      }
     }
 
     private void reconnect() {

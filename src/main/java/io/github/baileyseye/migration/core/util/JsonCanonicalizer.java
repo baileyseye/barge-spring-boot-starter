@@ -8,6 +8,8 @@ import java.util.TreeMap;
  * Produces a canonical JSON representation independent of whitespace, object key order and number
  * formatting. Used to compare Oracle JSON text with PostgreSQL json/jsonb values during checksum
  * validation.
+ *
+ * @since 1.0.0
  */
 public final class JsonCanonicalizer {
 

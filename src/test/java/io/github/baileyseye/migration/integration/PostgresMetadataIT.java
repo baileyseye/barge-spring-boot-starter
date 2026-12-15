@@ -19,7 +19,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class PostgresMetadataIT {
 
   @Container
-  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
+  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(TestImages.POSTGRES);
 
   @Test
   void discoversPartitionedParentsAndFiltersColumnPatterns() {

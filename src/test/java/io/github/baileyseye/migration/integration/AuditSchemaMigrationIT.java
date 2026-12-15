@@ -28,13 +28,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class AuditSchemaMigrationIT {
 
   @Container
-  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17-alpine");
+  static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(TestImages.POSTGRES);
 
   @BeforeEach
   void cleanTables() {
     new JdbcTemplate(dataSource()).execute(
-      "DROP TABLE IF EXISTS migration_job, migration_job_schema, "
-        + "custom_migration_job, custom_migration_job_schema CASCADE");
+      "DROP TABLE IF EXISTS migration_job, migration_job_table, migration_job_schema, "
+        + "custom_migration_job, custom_migration_job_table, custom_migration_job_schema CASCADE");
   }
 
   @Test
@@ -65,8 +65,73 @@ class AuditSchemaMigrationIT {
     assertThat(columnExists(dataSource, "migration_job", "error_message")).isTrue();
     assertThat(columnExists(dataSource, "migration_job", "validated")).isTrue();
     assertThat(columnExists(dataSource, "migration_job", "source_scn")).isTrue();
+    assertThat(columnExists(dataSource, "migration_job", "validation_summary")).isTrue();
+    assertThat(columnExists(dataSource, "migration_job", "skipped_objects")).isTrue();
+    assertThat(columnExists(dataSource, "migration_job_table", "validation_details")).isTrue();
     assertThat(jdbcTemplate.queryForObject(
-      "SELECT version FROM migration_job_schema WHERE id = 1", Integer.class)).isEqualTo(2);
+      "SELECT version FROM migration_job_schema WHERE id = 1", Integer.class)).isEqualTo(3);
+  }
+
+  @Test
+  void persistsPerTableValidationSkippedObjectsAndHeartbeat() {
+    JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource());
+    MigrationAuditRepository repository = new MigrationAuditRepository(jdbcTemplate, properties());
+    repository.ensureTable();
+    repository.create("job-2", "initial-load", null);
+    repository.recordSkippedObjects("job-2", List.of("source column SRC.OLD -> no target column"));
+    repository.recordTable("job-2", "SRC_USERS",
+      new io.github.baileyseye.migration.core.model.TableReport("users", 10, 123, "SUCCEEDED", null));
+    repository.recordValidation("job-2", List.of(
+      new io.github.baileyseye.migration.core.model.ValidationResult("users", 10, 10, List.of())));
+    repository.complete("job-2", new MigrationReport(
+      "job-2", "initial-load", "SUCCEEDED", Instant.now(), Instant.now(), 10, true,
+      List.of(), null));
+
+    MigrationAuditRepository.AuditRecord record = repository.find("job-2").orElseThrow();
+    assertThat(record.validated()).isTrue();
+    assertThat(record.validationSummary()).contains("PASSED");
+    assertThat(record.skippedObjects()).contains("SRC.OLD");
+
+    assertThat(jdbcTemplate.queryForObject(
+      "SELECT rows_loaded FROM migration_job_table WHERE job_id = 'job-2' AND table_name = 'users'",
+      Long.class)).isEqualTo(10L);
+    assertThat(jdbcTemplate.queryForObject(
+      "SELECT validated FROM migration_job_table WHERE job_id = 'job-2' AND table_name = 'users'",
+      Boolean.class)).isTrue();
+    assertThat(jdbcTemplate.queryForObject(
+      "SELECT validation_details FROM migration_job_table"
+        + " WHERE job_id = 'job-2' AND table_name = 'users'",
+      String.class)).isEqualTo("OK");
+
+    repository.create("job-touch", "initial-load", null);
+    Instant old = Instant.now().minus(Duration.ofHours(2));
+    jdbcTemplate.update("UPDATE migration_job SET updated_at = ? WHERE job_id = 'job-touch'",
+      Timestamp.from(old));
+    repository.touch("job-touch");
+    Instant touched = jdbcTemplate.queryForObject(
+      "SELECT updated_at FROM migration_job WHERE job_id = 'job-touch'", Timestamp.class).toInstant();
+    assertThat(touched).isAfter(old);
+  }
+
+  @Test
+  void recordsFailedValidationDetails() {
+    JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource());
+    MigrationAuditRepository repository = new MigrationAuditRepository(jdbcTemplate, properties());
+    repository.ensureTable();
+    repository.create("job-3", "initial-load", null);
+    repository.recordTable("job-3", "SRC_USERS",
+      new io.github.baileyseye.migration.core.model.TableReport("users", 10, 123, "SUCCEEDED", null));
+    repository.recordValidation("job-3", List.of(
+      new io.github.baileyseye.migration.core.model.ValidationResult(
+        "users", 10, 9, List.of("rows source=10 target=9"))));
+
+    MigrationAuditRepository.AuditRecord record = repository.find("job-3").orElseThrow();
+    assertThat(record.validated()).isFalse();
+    assertThat(record.validationSummary()).contains("FAILED").contains("users");
+    assertThat(jdbcTemplate.queryForObject(
+      "SELECT validation_details FROM migration_job_table"
+        + " WHERE job_id = 'job-3' AND table_name = 'users'",
+      String.class)).contains("rows source=10 target=9");
   }
 
   @Test

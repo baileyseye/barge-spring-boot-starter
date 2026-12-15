@@ -57,6 +57,8 @@ public class TablePlanner {
   private final MetadataProvider metadataProvider;
   private final TargetWriter targetWriter;
   private final BargeMigrationProperties properties;
+  private final ThreadLocal<List<String>> planningNotes =
+    ThreadLocal.withInitial(ArrayList::new);
 
   public TablePlanner(
     MetadataProvider metadataProvider,
@@ -67,8 +69,27 @@ public class TablePlanner {
     this.properties = properties;
   }
 
+  /**
+   * Returns warnings collected by the latest {@link #buildPlans(String)} or
+   * {@link #buildPlanBatches(String)} call on this thread and clears them. Used for the audit
+   * skipped-objects summary.
+   *
+   * @since 1.0.0
+   */
+  public List<String> drainPlanningNotes() {
+    List<String> notes = planningNotes.get();
+    planningNotes.remove();
+
+    return List.copyOf(notes);
+  }
+
+  private void addPlanningNote(String note) {
+    planningNotes.get().add(note);
+  }
+
   /** Builds plans for all eligible tables, optionally restricted to one source or target table. */
   public List<TablePlan> buildPlans(String requestedTable) {
+    planningNotes.set(new ArrayList<>());
     Set<String> include = lowerSet(properties.getIncludeTables());
     List<String> excludePatterns = lowerPatterns(properties.getExcludeTables());
     String requested = requestedTable == null || requestedTable.isBlank()
@@ -127,6 +148,8 @@ public class TablePlanner {
         }
 
         log.warn(message);
+        addPlanningNote("table " + sourceTable + " -> target table " + resolvedTarget
+          + " does not exist; skipped");
         continue;
       }
 
@@ -157,6 +180,8 @@ public class TablePlanner {
    * foreign-key dependency on each other, and every parent batch precedes its children. When the
    * graph has a cycle (allowed only with pre-load SQL) the method falls back to singleton batches
    * so the deterministic order from {@link #buildPlans(String)} is preserved.
+   *
+   * @since 1.0.0
    */
   public List<List<TablePlan>> buildPlanBatches(String requestedTable) {
     List<TablePlan> ordered = buildPlans(requestedTable);
@@ -292,6 +317,8 @@ public class TablePlanner {
         if (targetColumn.generated()) {
           log.warn("Target generated column '{}.{}' has no source column; PostgreSQL computes "
             + "it and the built-in validation cannot compare it", targetTable, targetColumn.name());
+          addPlanningNote("target generated column " + targetTable + "." + targetColumn.name()
+            + " -> no source column; not validated");
           continue;
         }
 
@@ -312,6 +339,8 @@ public class TablePlanner {
         }
 
         log.warn(message);
+        addPlanningNote("target column " + targetTable + "." + targetColumn.name() + " -> "
+          + reason + " (no source column)");
         continue;
       }
 
@@ -400,6 +429,8 @@ public class TablePlanner {
       for (String column : missingTargetColumns) {
         log.warn("Skipping source column '{}.{}': no target column in '{}' "
           + "(fail-on-missing-target-column=false)", sourceTable, column, targetTable);
+        addPlanningNote("source column " + sourceTable + "." + column
+          + " -> no target column; skipped");
       }
     }
 

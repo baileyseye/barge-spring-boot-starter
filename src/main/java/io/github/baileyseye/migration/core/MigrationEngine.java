@@ -20,6 +20,7 @@ import io.github.baileyseye.migration.core.validate.MigrationValidator;
 import io.github.baileyseye.migration.core.writer.TargetWriter;
 import io.github.baileyseye.migration.job.MigrationAuditRepository;
 import io.github.baileyseye.migration.job.MigrationJobState;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +29,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -88,6 +90,8 @@ public class MigrationEngine {
   /**
    * Builds the migration plan without acquiring the lock, reading rows or writing to the target.
    * Intended for a pre-window dry run that surfaces coverage and type problems early.
+   *
+   * @since 1.0.0
    */
   public List<TablePlan> plan(String requestedTable) {
     return planner.buildPlans(requestedTable);
@@ -104,6 +108,7 @@ public class MigrationEngine {
     TargetWriter.AdvisoryLock lock = acquireLock();
     boolean preLoadApplied = false;
     boolean postLoadApplied = false;
+    ScheduledExecutorService heartbeat = startHeartbeat(jobId);
 
     try {
       verifyLock(lock);
@@ -136,6 +141,12 @@ public class MigrationEngine {
 
         return new MigrationReport(jobId, mode, "SUCCEEDED", startedAt, Instant.now(), 0,
           false, List.of(), null);
+      }
+
+      List<String> skippedObjects = planner.drainPlanningNotes();
+
+      if (skippedObjects != null && !skippedObjects.isEmpty()) {
+        auditRepository.recordSkippedObjects(jobId, skippedObjects);
       }
 
       state.phase("PREPARE_TARGET");
@@ -173,7 +184,7 @@ public class MigrationEngine {
       postLoadApplied = hasText(properties.getPostLoadSql());
       verifyLock(lock);
 
-      boolean validated = validate(plans, state);
+      boolean validated = validate(jobId, plans, state);
       sourceGuard.verify(snapshot);
       vacuum(plans, state);
       MigrationReport report = new MigrationReport(
@@ -194,7 +205,39 @@ public class MigrationEngine {
 
       throw failure;
     } finally {
+      stopHeartbeat(heartbeat);
       releaseLock(lock);
+    }
+  }
+
+  private ScheduledExecutorService startHeartbeat(String jobId) {
+    Duration interval = properties.getAudit().getHeartbeatInterval();
+
+    if (interval == null || interval.isZero()) {
+      return null;
+    }
+
+    ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+      Thread thread = new Thread(runnable, "barge-heartbeat");
+      thread.setDaemon(true);
+
+      return thread;
+    });
+    long intervalMillis = Math.max(interval.toMillis(), 1L);
+    scheduler.scheduleWithFixedDelay(() -> {
+      try {
+        auditRepository.touch(jobId);
+      } catch (RuntimeException exception) {
+        log.warn("Unable to refresh audit heartbeat for migration job {}", jobId, exception);
+      }
+    }, intervalMillis, intervalMillis, TimeUnit.MILLISECONDS);
+
+    return scheduler;
+  }
+
+  private void stopHeartbeat(ScheduledExecutorService heartbeat) {
+    if (heartbeat != null) {
+      heartbeat.shutdownNow();
     }
   }
 
@@ -307,21 +350,36 @@ public class MigrationEngine {
     MigrationJobState state,
     AtomicLong totalRows,
     TargetWriter.AdvisoryLock lock) {
-    verifyLock(lock);
-    state.checkCancelled();
-    TableReport report = loadTable(jobId, plan, state, totalRows, lock);
-    targetWriter.restartSequences(plan.targetTable());
+    long started = System.currentTimeMillis();
 
-    if (properties.isAnalyzeAfterLoad()) {
-      targetWriter.analyze(plan.targetTable());
+    try {
+      verifyLock(lock);
+      state.checkCancelled();
+      TableReport report = loadTable(jobId, plan, state, totalRows, lock);
+      targetWriter.restartSequences(plan.targetTable());
+
+      if (properties.isAnalyzeAfterLoad()) {
+        targetWriter.analyze(plan.targetTable());
+      }
+
+      state.tableCompleted();
+      auditRepository.recordTable(jobId, plan.sourceTable(), report);
+      auditRepository.updateProgress(jobId, plan.targetTable(),
+        state.getTablesTotal() == null ? 0 : state.getTablesTotal(),
+        state.getTablesCompleted(), totalRows.get());
+
+      return report;
+    } catch (RuntimeException | Error failure) {
+      try {
+        auditRepository.recordTableFailure(jobId, plan.sourceTable(), plan.targetTable(),
+          System.currentTimeMillis() - started, failure.getMessage());
+      } catch (RuntimeException auditFailure) {
+        failure.addSuppressed(auditFailure);
+        log.warn("Unable to store failed table audit for '{}'", plan.targetTable(), auditFailure);
+      }
+
+      throw failure;
     }
-
-    state.tableCompleted();
-    auditRepository.updateProgress(jobId, plan.targetTable(),
-      state.getTablesTotal() == null ? 0 : state.getTablesTotal(),
-      state.getTablesCompleted(), totalRows.get());
-
-    return report;
   }
 
   private void awaitTableExecutorTermination(ExecutorService executor) {
@@ -517,13 +575,32 @@ public class MigrationEngine {
     targetWriter.truncate(tables);
   }
 
-  private boolean validate(List<TablePlan> plans, MigrationJobState state) {
+  private boolean validate(String jobId, List<TablePlan> plans, MigrationJobState state) {
     if (!properties.isValidateAfterLoad()) {
+      auditRepository.recordValidationSkipped(jobId);
+
       return false;
     }
 
     state.phase("VALIDATING");
-    List<ValidationResult> results = validator.validate(plans);
+    state.checkCancelled();
+    List<ValidationResult> results;
+
+    try {
+      results = validator.validate(plans);
+    } catch (RuntimeException failure) {
+      try {
+        auditRepository.recordValidationFailure(jobId, failure.getMessage());
+      } catch (RuntimeException auditFailure) {
+        failure.addSuppressed(auditFailure);
+        log.warn("Unable to store validation failure for migration job {}", jobId, auditFailure);
+      }
+
+      throw failure;
+    }
+
+    auditRepository.recordValidation(jobId, results);
+    state.checkCancelled();
     List<ValidationResult> mismatches = results.stream().filter(result -> !result.matches()).toList();
 
     if (mismatches.isEmpty()) {
