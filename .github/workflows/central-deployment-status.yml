@@ -1,0 +1,26 @@
+name: Central deployment status
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment:
+        description: "Central Portal deployment id"
+        required: true
+        type: string
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query deployment status
+        env:
+          CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+        run: |
+          ID="${{ inputs.deployment }}"
+          for URL in \
+            "https://central.sonatype.com/api/v1/publisher/status?id=${ID}" \
+            "https://central.sonatype.com/api/v1/publisher/status/${ID}" \
+            "https://central.sonatype.com/api/v1/publisher/deployment/${ID}"; do
+            echo "URL: $URL"
+            curl -sS -w "\nHTTP %{http_code}\n" -H "Authorization: Bearer ${CENTRAL_TOKEN}" "$URL" || true
+          done
