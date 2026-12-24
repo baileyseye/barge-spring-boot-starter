@@ -4,7 +4,7 @@ spring-framework = "7.1.0"
 slf4j = "2.0.20"
 postgresql = "42.7.15"
 oracle-jdbc = "23.26.4.0.0"
-micrometer = "1.18.0"
+micrometer = "1.18.1"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
