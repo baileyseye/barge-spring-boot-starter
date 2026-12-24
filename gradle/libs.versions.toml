@@ -1,6 +1,6 @@
 [versions]
 spring-boot = "4.2.0"
-spring-framework = "7.1.0"
+spring-framework = "7.1.1"
 slf4j = "2.0.20"
 postgresql = "42.7.15"
 oracle-jdbc = "23.26.4.0.0"
